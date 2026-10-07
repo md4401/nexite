@@ -11,7 +11,7 @@ Preencha as decisões abaixo; depois eu configuro a oferta, os textos e os limit
    Titular responsável e contato: Miguel Diniz n° de whatsapp: 11912460802
    Preço de criação do site: R$ 349,99 e 4,99 por alteraçao extra.
    Mensalidade, se houver: 60 por mes ou 3 por dia
-   O que está incluído na criação: hospedagem, dominio, criaçao do site e até 3 alteraçoes gratis. 
+   O que está incluído na criação: hospedagem, dominio, criaçao do site e até 3 alteraçoes gratis.
    Número de revisões incluídas:
    Domínio: incluído, pago à parte ou não oferecido no piloto: icluido,só se a pessoa pagar. e é passado para a pessoa após a configuraçao.
    Hospedagem: onde o site ficará e por quanto tempo:host a definir e ficara pelo tempo que a pessoa pagar
