@@ -1,6 +1,6 @@
 # Nexite — operação de venda de sites
 
-Piloto para **barbearias de Osasco sem site próprio identificado**. Interface em HTML/CSS/JavaScript; backend Python com SQLite para operação local e um adaptador PostgreSQL/Supabase preparado para hospedagem. A pesquisa usa as dependências de `requirements.txt`; o restante usa a biblioteca padrão.
+Piloto para **barbearias de Osasco sem site próprio identificado**. Interface em HTML/CSS/JavaScript; backend Python com SQLite para operação local e um adaptador PostgreSQL preparado para hospedagem no Neon. A pesquisa usa as dependências de `requirements.txt`; o restante usa a biblioteca padrão.
 
 ## Iniciar
 
@@ -12,7 +12,7 @@ python -m venv .venv
 
 Abra http://127.0.0.1:8788 ou execute `Iniciar-Vitrine.cmd`. Os dados ficam em `data/vitrine.sqlite3`. A configuração privada opcional fica em `.env`, carregada sem executar comandos. Variáveis do processo têm prioridade. A chave do Maps cadastrada pelo painel passa a ser persistida nesse arquivo privado.
 
-**A operação em nuvem ainda aguarda a conexão com um projeto Supabase; vendas reais seguem desativadas.** O projeto Vercel está preparado, mas faltam banco/credenciais e configuração de produção. A fila local pode gerar prévias e registrar pendências; enviar mensagens e criar checkout exige habilitação explícita, oferta aprovada, credenciais e endereço público. Veja [NUVEM.md](NUVEM.md) para o estado da infraestrutura e [OPERACAO.md](OPERACAO.md) para ativação e backups. `.env`, banco de clientes e backups não fazem parte do ZIP de distribuição.
+**A operação em nuvem aguarda a criação e validação de um projeto Neon PostgreSQL Free; vendas reais seguem desativadas.** O projeto Vercel está preparado, mas faltam banco/credenciais e configuração de produção. A fila local pode gerar prévias e registrar pendências; enviar mensagens e criar checkout exige habilitação explícita, oferta aprovada, credenciais e endereço público. Veja [NUVEM.md](NUVEM.md) para o estado da infraestrutura e [OPERACAO.md](OPERACAO.md) para ativação e backups. `.env`, banco de clientes e backups não fazem parte do ZIP de distribuição.
 
 ## Funcionalidades implementadas
 
