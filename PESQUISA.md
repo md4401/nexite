@@ -1,0 +1,76 @@
+# Pesquisa automática de negócios
+
+A tela **Buscar negócios** consulta a internet por cidade, segmento e bairro. Executa uma pesquisa em segundo plano, mostra progresso e registra o histórico em SQLite.
+
+## Disponível sem chave
+
+- Pesquisa pública usando DDGS, com Brasil/português e limites por lote.
+- Descoberta e pesquisa de perfis públicos indexados do Instagram e Facebook. Não usa Graph API nem login do operador; não acessa perfis privados ou contorna bloqueios.
+- Pesquisa de referências indexadas do Google Maps, quando disponíveis, com links para consultar cada negócio. Sem chave, isso não equivale a uma consulta direta à Places API.
+- Pesquisa da presença digital em outras páginas e identificação de possíveis sites próprios.
+- Extração de nome, endereço, telefone, serviços e horários de trechos indexados e páginas públicas. Leitura de páginas de contato, serviços e agendamento, respeitando robots.txt. Registra e-mails, links do WhatsApp/agendamento, preços publicados e referências de imagens quando presentes; não copia imagens para os sites.
+- Registro do link, trecho, fonte e data. Todos os achados entram **sem confirmação**. Informações já confirmadas, autorizações, aprovações e avaliações manuais não são sobrescritas pela pesquisa.
+- Comparação de valores entre domínios: concordâncias e possíveis divergências de telefone, endereço e horário ficam visíveis. Não confirma informações automaticamente.
+- Consultas separadas por negócio para site, contatos, serviços/preços e horários/agendamento. Busca complementar usando telefone e endereço encontrados, sempre mantendo nome e cidade para evitar misturar negócios.
+- Relatório de cobertura: dez tipos de informação, dados não localizados, domínios consultados e histórico das consultas por negócio. Dados estruturados e links identificados como site oficial também ajudam a detectar sites com domínio diferente do nome.
+- Lotes de até 100 negócios, até 8 bairros adicionais, profundidade configurável, fila de até 10 pesquisas, segunda tentativa em consultas com falha e retomada com resultados salvos.
+- Deduplicação por nome normalizado/cidade e conferência da identidade pelo título principal. Nomes genéricos e publicações sociais são descartados como candidatos.
+
+Motores públicos podem retornar resultados incompletos, limitar requisições ou ficar indisponíveis. O histórico mostra falhas por fonte. Ausência de resultados não prova ausência de site. O operador precisa conferir a unidade correta e possíveis conflitos.
+
+As consultas lógicas são executadas uma por vez, com intervalo de um segundo e espera de cinco segundos antes da segunda tentativa. A metabusca usa Google, DuckDuckGo, Brave, Mojeek e Yahoo; pode consultar mais de um desses motores internamente. O tempo de espera por requisição é de 15 segundos. Esses cuidados reduzem pressão sobre os provedores, mas não removem bloqueios ou quotas externas.
+
+As observações distinguem limite de requisições, acesso bloqueado, timeout, falha de conexão e falha na validação segura, quando a exceção disponibiliza esse motivo. Falhas genéricas continuam identificadas como indisponibilidade. Os históricos antigos mantêm o erro registrado; a interface traduz o nome técnico genérico. Cada nova consulta indisponível também mostra a observação no relatório do negócio. Instagram, Facebook e referências do Maps compartilham a mesma metabusca, portanto um bloqueio pode afetar todas essas fontes sem indicar indisponibilidade das plataformas em si.
+
+## Filtro de comércios sem site
+
+A busca apresenta e importa somente negócios sem site próprio identificado, após duas consultas de verificação na web, cada uma em todas as páginas configuradas, concluídas sem erro (quatro consultas por padrão). A pesquisa na internet é obrigatória mesmo se outras fontes forem selecionadas. Links de redes sociais, WhatsApp e plataformas de agendamento não contam como site próprio. Qualquer possível site em outra página compatível com o nome/cidade exclui o negócio, mesmo quando o domínio não contém o nome. Cadastros já marcados manualmente com site existente também ficam fora da importação.
+
+Negócios com possível site e verificações inconclusivas aparecem apenas no resumo “Fora do filtro”; a API bloqueia sua importação manual. Pesquisas antigas sem registro da checagem ficam inconclusivas até uma nova busca. Registros já existentes são preservados. Ausência de site encontrado é uma conclusão das consultas, não comprovação absoluta de que o site não existe.
+
+## Google Maps direto
+
+O conector usa **Places API (New), Text Search**, com máscara de campos e paginação (até 3 páginas, no máximo 60 resultados da API por consulta). O endpoint local de detalhes consulta telefone, site, horário e avaliação sob demanda; esses campos podem gerar cobrança diferente no fornecedor. A chave pode ser configurada no campo de senha da tela Buscar negócios. Ela fica somente na memória do servidor até reiniciar e não retorna nas respostas da API local.
+
+Para configuração persistente pelo ambiente, defina `GOOGLE_MAPS_API_KEY` antes de iniciar o servidor. Ative a Places API no projeto Google Cloud correspondente e restrinja a chave às APIs necessárias. A disponibilidade da chave é mostrada no painel; a conexão é verificada na próxima consulta. O aplicativo não cria conta, ativa faturamento nem configura quotas do projeto Google.
+
+Resultados da Places API ficam na memória durante a pesquisa. Nomes encontrados no Maps são corroborados em fontes externas antes de cadastrar. O cadastro preserva o place ID e links de referência; nomes, endereços, avaliações e fotos da resposta do Maps não são copiados como fatos persistentes. As regras de uso do fornecedor continuam aplicáveis ao uso comercial da operação.
+
+## Instalar e iniciar
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe server.py
+```
+
+Ou execute `Iniciar-Vitrine.cmd`, que prefere o ambiente `.venv` quando existente.
+
+## Uso
+
+1. Abra Buscar negócios e escolha cidade, segmento, bairro opcional e fontes.
+2. Escolha entre 3 e 100 negócios. O padrão é 6; é um teto de candidatos, não uma garantia de quantidade. Em “Ampliar a pesquisa”, ajuste bairros, páginas por negócio (1–16; padrão 12), páginas de resultados (1–3; padrão 2) e orçamento de consultas (10–500; padrão 500).
+3. Mantenha “Adicionar os resultados ao painel automaticamente” para cadastrar os achados com informações pendentes. Desmarque para revisar os resultados antes de importar individualmente.
+4. Acompanhe progresso, resultados e observações. Cancele se necessário. Resultados já cadastrados são mantidos ao cancelar. Novas pesquisas entram na fila; use “Retomar pesquisa” nas canceladas, interrompidas ou com falha. A retomada evita processar de novo os resultados já concluídos e concede outro orçamento de consultas igual ao configurado.
+5. Abra “Dados encontrados e conferência” para ver cobertura, informações não localizadas, consultas realizadas, contatos, preços, concordâncias, divergências e páginas indisponíveis. Depois abra a oportunidade. Confira fontes, identidade e unidade; confirme individualmente as informações que verificou. Avalie a presença digital e salve sua evidência.
+6. Para pesquisar um cadastro existente, use “Pesquisar negócio automaticamente” ou “Pesquisar novamente” nos detalhes.
+
+Novas pesquisas substituem sugestões automáticas ainda pendentes pelo resultado mais recente. Fontes e informações confirmadas são preservadas. Reiniciar o servidor marca pesquisas em execução como interrompidas; elas podem ser retomadas pelo botão do painel, sem reiniciar os negócios já concluídos.
+
+## Limites técnicos
+
+- Um trabalhador processa a fila em ordem; até 100 candidatos por lote, até 30 resultados por consulta lógica e até 500 tentativas de consulta por execução. Um motor de metabusca pode consultar mais de um provedor internamente. Uma consulta em andamento termina antes de iniciar uma retomada. Limites existem para controlar duração e volume; a metabusca gratuita continua sujeita aos limites dos provedores.
+- Dados sem vínculo suficiente com nome e cidade são descartados. Resultados de homônimos ainda exigem conferência humana; a comparação entre domínios não prova independência das fontes.
+- Páginas carregadas apenas por JavaScript, que exigem login ou bloqueiam robôs podem não ser lidas. Nesse caso, preserva referências indexadas e explica a limitação. A retomada reinicia o negócio interrompido; a seleção inicial pode ser refeita se foi interrompida antes de salvar candidatos.
+- A profundidade limita tentativas de leitura de URLs por negócio; páginas bloqueadas também consomem esse limite. Navegação genérica de diretórios não é tratada como agendamento do negócio; links de ação, como adicionar ao carrinho, são descartados.
+- Timeouts de rede, limites de tamanho de página e restrições de redirecionamento. Fontes locais/privadas e portas arbitrárias são bloqueadas na leitura de páginas.
+- Não baixa fotos nem avaliações; não envia WhatsApp, não coleta autorização automática e não publica sites.
+- A prioridade é uma heurística por presença digital e variedade de fontes, sem previsão de receita ou capacidade de pagamento.
+- Pesquisas em perfis públicos podem confundir unidades ou comércios com nomes semelhantes; resultados devem ser conferidos antes do uso comercial.
+
+## Referências consultadas
+
+- [DDGS — documentação do projeto](https://github.com/deedy5/ddgs)
+- [Places API — Text Search](https://developers.google.com/maps/documentation/places/web-service/text-search)
+- [Places API — Place Details](https://developers.google.com/maps/documentation/places/web-service/place-details)
+- [Políticas de conteúdo da Places API](https://developers.google.com/maps/documentation/places/web-service/policies)

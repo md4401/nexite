@@ -1,0 +1,180 @@
+const $ = (s, root = document) => root.querySelector(s);
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = value => Number(value).toLocaleString('pt-BR', {style:'currency',currency:'BRL'});
+const date = value => value ? new Intl.DateTimeFormat('pt-BR', {dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(value)) : 'Não registrada';
+const icons = {
+  overview:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  leads:'<circle cx="10" cy="8" r="4"/><path d="M3 21v-2a7 7 0 0 1 14 0v2M18 8h5m-2.5-2.5v5"/>',
+  previews:'<rect x="3" y="4" width="18" height="15" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01M8 22h8"/>',
+  sales:'<path d="M3 7h18v13H3zM7 7V4h10v3M3 12h18M10 12v3h4v-3"/>',
+  settings:'<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>',
+  arrow:'<path d="M5 12h14m-5-5 5 5-5 5"/>', plus:'<path d="M12 5v14M5 12h14"/>',
+  check:'<path d="m5 12 4 4L19 6"/>', clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  upload:'<path d="M12 16V3m-5 5 5-5 5 5M3 15v6h18v-6"/>', link:'<path d="m9 15 6-6M8 16l-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0m2 1 2-2a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0"/>',
+  close:'<path d="m6 6 12 12M6 18 18 6"/>', search:'<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>',
+  shield:'<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6zM8 12l3 3 5-6"/>',
+};
+const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.arrow}</svg>`;
+icons.discover=icons.search;
+const labels = {overview:'Visão geral',discover:'Buscar negócios',leads:'Oportunidades',previews:'Sites',sales:'Propostas',settings:'Configurações'};
+const stages = {research:'Em pesquisa',ready:'Pronta para prévia',preview:'Prévia gerada',proposal:'Proposta em rascunho',archived:'Arquivada'};
+const fieldNames = {name:'Nome',address:'Endereço',services:'Serviço',hours:'Horário',phone:'Telefone'};
+let state, current = 'overview', filter = 'all', query = '', toastTimer;
+
+async function api(path, data) {
+  const response = await fetch(path, data ? {method:'POST',headers:{'Content-Type':'application/json','X-Vitrine-Request':'1'},body:JSON.stringify(data)} : {});
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Não foi possível concluir.');
+  return result;
+}
+function notify(text, error = false) {
+  const toast = $('#toast'); toast.textContent = text; toast.className = error ? 'show error' : 'show';
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.className = '', 5500);
+}
+async function refresh() {
+  state = await api('/api/state'); render();
+}
+function active() { return state.leads.filter(l => !l.archived); }
+function tag(lead) { return `<span class="tag ${lead.stage}">${esc(stages[lead.stage])}</span>${lead.demo ? '<span class="tag demo">Fictício</span>' : ''}`; }
+function contactTag(lead) {return lead.contact_allowed ? '<span class="contact yes">Autorizado</span>' : `<span class="contact">${lead.demo ? 'Exemplo fictício' : 'Sem autorização'}</span>`;}
+function heading(eyebrow, title, text, actions = '') {
+  return `<div class="page-heading"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1><p>${text}</p></div><div class="heading-actions">${actions}</div></div>`;
+}
+function newButton() {return `<button class="button primary" data-action="new">${icon('plus')} Nova oportunidade</button>`;}
+function render() {
+  if (!state) return;
+  current = location.hash.slice(1) in labels ? location.hash.slice(1) : 'overview';
+  $('#navigation').innerHTML = Object.entries(labels).filter(([key])=>key!=='settings').map(([key,label]) => `<a href="#${key}" class="top-nav-link ${current === key ? 'active' : ''}" ${current === key ? 'aria-current="page"' : ''}>${icon(key)}<span>${label}</span>${key === 'leads' ? `<b>${active().length}</b>` : ''}</a>`).join('');
+  document.body.dataset.page = current;
+  $('.operator-avatar').setAttribute('aria-current',current==='settings'?'page':'false');
+  $('#content').innerHTML = ({overview:overview,discover:discoveryPage,leads:leadsPage,previews:previewsPage,sales:salesPage,settings:settingsPage}[current])();
+}
+function overview() {
+  const leads=active();
+  const next=leads.find(l=>!l.demo&&l.stage==='research')||leads.find(l=>!l.demo)||leads[0];
+  const pending=next?.facts.filter(f=>!f.verified).length||0;
+  const action=next?.preview_current?'Revisar demonstração':next?.ready?'Preparar demonstração':'Revisar informações';
+  return `${heading('','Visão geral',`${esc(state.settings.segment)} · ${esc(state.settings.city)}`,`<a class="button primary" href="#discover">${icon('search')} Buscar negócios</a>`)}
+  <div class="summary-strip" aria-label="Resumo da operação">
+    <a href="#leads"><strong>${leads.length}</strong><span>Oportunidades</span></a>
+    <button data-action="stage" data-stage="research"><strong>${leads.filter(l=>l.stage==='research').length}</strong><span>Em pesquisa</span></button>
+    <a href="#previews"><strong>${leads.filter(l=>l.preview_current).length}</strong><span>Sites com prévia</span></a>
+  </div>
+  <div class="dashboard-grid">
+    <section class="panel dashboard-list"><div class="panel-title"><h2>Suas oportunidades</h2><a href="#leads">Ver todas ${icon('arrow')}</a></div>
+      ${leads.length?compactRows(leads.slice(0,5)):`<div class="empty-compact"><h3>Comece encontrando um negócio.</h3><p>Pesquise na sua região ou cadastre um comércio que você já conhece.</p><button class="button" data-action="new">Cadastro manual</button></div>`}
+    </section>
+    <section class="panel next-step"><span class="section-label">PRÓXIMO PASSO</span>
+      ${next?`<h2>${action}</h2><p>Confira os dados de <strong>${esc(next.name)}</strong>${next.demo?' — exemplo fictício':''} para avançar.</p><span class="tag ${next.stage}">${esc(stages[next.stage])}</span>${pending?`<p class="field-help">${pending} informações aguardando conferência.</p>`:''}<button class="button" data-action="detail" data-id="${next.id}">Abrir oportunidade ${icon('arrow')}</button>`:`<h2>Encontre seu primeiro comércio</h2><p>A busca reúne negócios e informações para você conferir.</p><a class="text-button" href="#discover">Iniciar pesquisa →</a><details class="example-help"><summary>Conhecer com exemplos</summary><p class="field-help">Cadastros fictícios para explorar o fluxo.</p><button class="button" data-action="demo">Carregar exemplos fictícios</button></details>`}
+    </section>
+  </div>`;
+}
+function compactRows(leads) {
+  return `<div class="compact-rows">${leads.map(l=>`<button class="compact-row" data-action="detail" data-id="${l.id}"><span class="avatar">${esc(l.name.slice(0,2).toUpperCase())}</span><span class="row-business"><strong>${esc(l.name)}</strong><small>${esc(l.segment)} · ${esc(l.city)}</small></span><span class="row-tags">${tag(l)}</span>${icon('arrow')}</button>`).join('')}</div>`;
+}
+function leadsPage() {
+  let leads = state.leads.filter(l=>filter==='archived'?l.archived:!l.archived && (filter==='all'||l.stage===filter));
+  leads = leads.filter(l=>`${l.name} ${l.city} ${l.segment}`.toLowerCase().includes(query.toLowerCase()));
+  return `${heading('','Oportunidades','Pesquise, confira os dados e acompanhe cada comércio.',`<button class="button" data-action="import">${icon('upload')} Importar CSV</button><button class="button primary" data-action="search-new">${icon('search')} Buscar negócios</button>${newButton()}`)}
+  
+  <section class="panel"><div class="list-tools"><div class="filter-tabs">${[['all','Todas'],['research','Pesquisa'],['ready','Prontas'],['preview','Prévias'],['proposal','Propostas'],['archived','Arquivadas']].map(([v,t])=>`<button data-action="filter" data-stage="${v}" class="${filter===v?'selected':''}">${t}</button>`).join('')}</div><label class="search-box">${icon('search')}<input id="search" placeholder="Buscar comércio" aria-label="Buscar comércio" value="${esc(query)}"></label></div>
+  ${leads.length ? `<div class="table-wrap"><table><thead><tr><th>Comércio</th><th>Etapa</th><th>Contato</th><th>Fontes</th><th><span class="sr-only">Abrir</span></th></tr></thead><tbody>${leads.map(l=>`<tr><td><button class="business-cell" data-action="detail" data-id="${l.id}"><span class="avatar">${esc(l.name.slice(0,2).toUpperCase())}</span><span><strong>${esc(l.name)}</strong><small>${esc(l.city)} · ${esc(l.segment)}</small></span></button></td><td><div class="tag-group">${tag(l)}</div></td><td>${contactTag(l)}</td><td>${l.facts.filter(f=>f.verified).length} confirmadas</td><td><button class="icon-button" aria-label="Abrir ${esc(l.name)}" data-action="detail" data-id="${l.id}">${icon('arrow')}</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty"><span class="empty-orbit">${icon('leads')}</span><h2>${query || filter!=='all'?'Nenhuma oportunidade nesse filtro.':'Uma boa venda começa com um bom cadastro.'}</h2><p>${query || filter!=='all'?'Tente outra busca ou abra todas as oportunidades.':'Registre seu primeiro comércio ou importe um arquivo CSV.'}</p><div class="button-row">${newButton()}<button class="button" data-action="demo">Explorar exemplos fictícios</button></div></div>`}</section>`;
+}
+function previewsPage() {
+  const leads = active().filter(l=>l.ready || l.preview);
+  return `${heading('','Sites','A apresentação usa somente dados que você confirmou com uma fonte.')}
+  <div class="notice blue">${icon('previews')}${state.settings.auto_preview?'Geração automática ativa: uma prévia é criada quando a pesquisa fica completa.':'Geração automática desativada. Você pode gerar cada prévia nos detalhes da oportunidade.'}<a href="#settings">Ajustar</a></div>
+  ${leads.length ? `<div class="preview-grid">${leads.map(l=>`<article class="preview-card"><div class="preview-art"><div class="mini-site"><div class="mini-nav">${esc(l.name.split(' · ')[0])}<span>↗</span></div><div class="mini-body"><div><span>${esc(l.segment.toUpperCase())} · ${esc(l.city.toUpperCase())}</span><strong>${esc(l.name.split(' · ')[0])}</strong><i></i><i></i><b>Conheça nossos serviços ↗</b></div><div class="mini-shape">${esc(l.name[0])}</div></div></div><span class="preview-art-tag">${l.preview_current?'Prévia disponível':'Pesquisa pronta'}</span></div><div class="preview-info"><div class="tag-group">${tag(l)}</div><h2>${esc(l.name)}</h2><p>${l.preview_current?`Válida até ${date(l.preview.expires_at)}`:l.preview?'Os dados mudaram. Gere uma nova versão.':'Informações essenciais confirmadas.'}</p><div class="button-row">${l.preview_current?`<a class="button" target="_blank" rel="noopener" href="/preview/${l.preview.token}">Abrir prévia ↗</a>`:`<button class="button" data-action="generate" data-id="${l.id}" ${!l.ready?'disabled':''}>Gerar prévia</button>`}<button class="text-button" data-action="detail" data-id="${l.id}">Detalhes</button></div></div></article>`).join('')}</div>` : `<section class="panel empty"><span class="empty-orbit">${icon('previews')}</span><h2>O site começa pelas informações certas.</h2><p>Confirme nome, endereço e ao menos um serviço. Registre também a pesquisa de presença digital.</p><a class="button primary" href="#leads">Ver oportunidades ${icon('arrow')}</a></section>`}`;
+}
+function salesPage() {
+  const leads = active().filter(l=>l.proposal);
+  return `${heading('','Propostas','Acompanhe propostas, pedidos e a rotina automática.')}
+  <div class="offer-summary"><div><span>Implantação sugerida</span><strong>${money(state.settings.price)}</strong></div><div><span>Manutenção sugerida</span><strong>${money(state.settings.monthly)}<small>/mês</small></strong></div><p>Valores iniciais de exemplo.<br>Defina sua oferta nas configurações.</p><a class="button" href="#settings">Editar oferta</a></div>
+  <div class="notice">${icon('shield')}Mensagens e cobranças reais exigem operação ao vivo, credenciais e autorização do cliente. Propostas em rascunho não geram cobrança.</div>
+  <section class="panel">${leads.length?`<div class="table-wrap"><table><thead><tr><th>Comércio</th><th>Implantação</th><th>Mensalidade</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${leads.map(l=>`<tr><td><strong>${esc(l.name)}</strong><small class="table-small">${date(l.proposal.created_at)}</small></td><td>${money(l.proposal.price)}</td><td>${money(l.proposal.monthly)}</td><td><span class="tag proposal">Rascunho · sem cobrança</span></td><td><button class="text-button" data-action="detail" data-id="${l.id}">Abrir detalhes ↗</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><span class="empty-orbit">${icon('sales')}</span><h2>Sua primeira proposta vai aparecer aqui.</h2><p>Prepare uma prévia, registre a autorização de contato e crie uma proposta nos detalhes do comércio.</p><a class="button primary" href="#leads">Ver oportunidades ${icon('arrow')}</a></div>`}</section>`;
+}
+function settingsPage() {
+  const c = state.settings;
+  return `${heading('','Configurações','Defina o público, a oferta e quando as prévias devem ser produzidas.')}
+  <div class="settings-grid"><section class="panel settings-form"><div class="panel-title"><div><h2>Regras do piloto</h2><p>Alterações valem para os próximos cadastros e propostas.</p></div></div><form data-form="settings"><div class="field-pair"><label>Cidade<input name="city" required maxlength="100" value="${esc(c.city)}"></label><label>Segmento<input name="segment" required maxlength="100" value="${esc(c.segment)}"></label></div><div class="field-pair"><label>Implantação (R$)<input name="price" type="number" min="0" max="100000" step="0.01" required value="${c.price}"></label><label>Manutenção mensal (R$)<input name="monthly" type="number" min="0" max="100000" step="0.01" required value="${c.monthly}"></label></div><p class="field-help">Valores de exemplo. Ajuste antes de preparar ofertas reais.</p><label>Validade da demonstração (dias)<input name="preview_days" type="number" min="1" max="30" required value="${c.preview_days}"></label><label class="toggle-row"><span><strong>Gerar prévias automaticamente</strong><small>Ao completar as fontes e a pesquisa de um comércio.</small></span><input type="checkbox" name="auto_preview" ${c.auto_preview?'checked':''}><span class="toggle"></span></label><button class="button primary" type="submit">Salvar configurações</button><p class="form-error" role="alert"></p></form></section>
+  <section class="panel integrations"><div class="panel-title"><div><h2>Integrações</h2><p>Disponibilidade real de cada etapa.</p></div></div>${[['Banco de oportunidades','Persistência local neste computador',true],['Produção de prévias','Geração local com fontes verificadas',true],['Busca de comércios',state.search?.available?'Web, Instagram, Facebook e referências do Maps':'Instale as dependências da pesquisa',state.search?.available],['WhatsApp oficial',state.commerce?.providers.whatsapp?'Credenciais presentes; operação real ainda requer validação':'Configure as credenciais do canal oficial',false],['Pagamento',state.commerce?.providers.mercadopago?'Credencial presente; validar conta, assinatura e teste real':'Configure a conta e a assinatura do provedor',false],['Publicação','Hospedagem e domínio ainda não configurados',false]].map(([t,d,on])=>`<div class="integration"><span class="integration-symbol ${on?'on':''}">${icon(on?'check':'link')}</span><div><strong>${t}</strong><small>${d}</small></div><span class="tag ${on?'ready':''}">${on?'Ativo':'Pendente'}</span></div>`).join('')}<div class="integration-note">Esta versão funciona apenas no computador local. Credenciais e dados de clientes não devem ser expostos em uma publicação pública.</div></section></div>`;
+}
+function openModal(title, body, wide = false, subtitle = '') {
+  const dialog = $('#modal');
+  dialog.className = wide ? 'wide' : '';
+  dialog.innerHTML = `<div class="modal-header"><div><div class="eyebrow">${subtitle || 'NEXITE'}</div><h2 id="modal-title">${title}</h2></div><button class="icon-button" data-action="close" aria-label="Fechar">${icon('close')}</button></div><div class="modal-body">${body}</div>`;
+  if (!dialog.open) dialog.showModal();
+}
+function leadById(id) {return state.leads.find(l=>l.id===id);}
+function detail(id) {
+  const l = leadById(id);
+  const dialog=$('#modal');
+  const expanded=new Set(dialog.dataset.leadId===id?[...dialog.querySelectorAll('details[data-section][open]')].map(d=>d.dataset.section):[]);
+  dialog.dataset.leadId=id;
+  const facts = l.facts.map(f=>`<div class="fact"><div><span class="fact-label">${fieldNames[f.field]} <span class="tag ${f.verified?'ready':''}">${f.verified?'Confirmado':'Pendente'}</span></span><strong>${esc(f.value)}</strong><small>${esc(f.source)} · ${date(f.at)}</small>${!f.verified?`<button class="text-button" data-action="confirm-fact" data-id="${id}" data-fact="${f.id}">Conferi a fonte: confirmar informação</button>`:''}</div><button class="icon-button" data-action="remove-fact" data-id="${id}" data-fact="${f.id}" aria-label="Remover fonte ${esc(f.value)}">${icon('close')}</button></div>`).join('');
+  const searchURL = `https://www.google.com/search?q=${encodeURIComponent(`${l.name} ${l.city} site oficial endereço serviços`)}`;
+  openModal(esc(l.name), `<div class="detail-meta"><div class="tag-group">${tag(l)}</div><span>${esc(l.segment)} · ${esc(l.city)}</span></div>${l.archived?`<div class="notice">Oportunidade arquivada. Restaure para editar, produzir ou preparar contato.</div><button class="button" data-action="archive" data-id="${id}">Restaurar oportunidade</button>`:`<div class="detail-grid"><div><section class="detail-section"><div class="detail-section-title"><h3>Pesquisa do comércio</h3><a href="${searchURL}" target="_blank" rel="noopener noreferrer">Pesquisar na web ↗</a></div>${researchFindings(l)}<details class="detail-disclosure" data-section="edit" ${expanded.has('edit')?'open':''}><summary>Editar pesquisa e contato</summary><form data-form="edit" data-id="${id}"><label>Presença digital<select name="website_state" aria-label="Presença digital">${[['unknown','Ainda não verificada'],['not_found','Nenhum site encontrado nas fontes consultadas'],['social_only','Somente redes sociais / plataformas'],['exists','Site próprio encontrado']].map(([v,t])=>`<option value="${v}" ${l.website_state===v?'selected':''}>${t}</option>`).join('')}</select></label><label>Evidência da pesquisa<textarea name="research_evidence" placeholder="Fontes consultadas, links e resultado da verificação">${esc(l.research_evidence||'')}</textarea></label><label>Telefone de contato<input name="phone" value="${esc(l.phone)}" maxlength="30" placeholder="Não implica autorização para contato"></label><label>Notas internas<textarea name="notes">${esc(l.notes)}</textarea></label><button class="button" type="submit">Salvar pesquisa</button><p class="form-error" role="alert"></p></form></details></section><section class="detail-section"><h3>Informações e fontes</h3>${facts||'<p class="muted">Nenhuma fonte registrada. Confirme nome, endereço e serviço para gerar a prévia.</p>'}<form data-form="fact" data-id="${id}" class="fact-form"><div class="field-pair"><label>Informação<select name="field" aria-label="Informação">${Object.entries(fieldNames).map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select></label><label>Valor<input name="value" required maxlength="1000" placeholder="Dado encontrado"></label></div><label>Fonte<input name="source" required minlength="8" maxlength="2000" placeholder="Link ou registro da confirmação do responsável"></label><label class="checkbox-line"><input name="verified" type="checkbox"> Conferi a fonte e confirmei essa informação</label><button class="button" type="submit">Adicionar informação</button><p class="form-error" role="alert"></p></form></section></div><div class="detail-right"><section class="detail-section"><h3>Demonstração do site</h3>${l.blockers.length?`<ul class="blockers">${l.blockers.map(b=>`<li>${esc(b)}</li>`).join('')}</ul>`:'<p class="success-line">✓ Informações essenciais confirmadas.</p>'}${l.preview_current?`<a class="button full" href="/preview/${l.preview.token}" target="_blank" rel="noopener">Abrir demonstração ↗</a><p class="field-help">Válida até ${date(l.preview.expires_at)}. Link privado e sem indexação.</p>`:l.preview?'<p class="field-help">A versão anterior expirou ou os dados mudaram.</p>':''}<button class="button ${l.preview_current?'':'primary'} full" data-action="generate" data-id="${id}" ${!l.ready?'disabled':''}>${l.preview_current?'Gerar nova versão':'Gerar demonstração'}</button></section><details class="detail-section detail-disclosure" data-section="contact" ${expanded.has('contact')?'open':''}><summary>Contato e proposta</summary><h3>Autorização de contato</h3>${contactTag(l)}<p class="field-help">Telefone público não é autorização. Registre a permissão e sua evidência.</p>${l.demo?'<p class="field-help">Contato bloqueado para exemplos fictícios.</p>':`<form data-form="consent" data-id="${id}"><label>Evidência<textarea name="evidence" placeholder="Quando, onde e como o responsável autorizou o contato">${esc(l.consent.evidence)}</textarea></label><label class="checkbox-line"><input name="allowed" type="checkbox" ${l.consent.allowed?'checked':''}> Há autorização para receber a oferta</label><button class="button" type="submit">Salvar autorização</button><p class="field-help">Último registro: ${date(l.consent.at)}</p><p class="form-error" role="alert"></p></form>`}<button class="button full" data-action="message" data-id="${id}" ${!l.contact_allowed||!l.preview_current?'disabled':''}>Preparar mensagem</button><button class="button full" data-action="proposal" data-id="${id}" ${!l.contact_allowed||!l.preview_current||l.proposal?'disabled':''}>${l.proposal?'Proposta já preparada':'Criar proposta em rascunho'}</button><p class="field-help">Nenhuma mensagem ou cobrança será enviada.</p></details><details class="detail-section detail-disclosure" data-section="delivery" ${expanded.has('delivery')?'open':''}><summary>Aprovação e entrega</summary>${l.approval&&l.preview_current?`<p class="success-line">✓ Aprovada por ${esc(l.approval.person)}</p><a class="button full" href="/api/export/${id}" download="site-${id}.zip">Baixar site em ZIP ${icon('arrow')}</a>`:`<form data-form="approve" data-id="${id}"><label>Responsável<input name="person" required placeholder="Quem aprovou a prévia"></label><label>Evidência<textarea name="evidence" required minlength="12" placeholder="Registro da aprovação da versão atual"></textarea></label><button class="button full" type="submit" ${!l.preview_current?'disabled':''}>Registrar aprovação</button><p class="form-error" role="alert"></p></form>`}<p class="field-help">Este ZIP é uma demonstração. A entrega final depende de aprovação e pagamento confirmado no fluxo comercial.</p></details><button class="text-button archive-button" data-action="archive" data-id="${id}">Arquivar oportunidade</button></div></div>`}`, true, 'DETALHES DA OPORTUNIDADE');
+}
+function newModal() {
+  const c = state.settings;
+  openModal('Nova oportunidade',`<p class="modal-intro">Comece com o nome e a localização. As fontes serão registradas na próxima etapa.</p><form data-form="new"><label>Nome do comércio<input name="name" required minlength="2" maxlength="160" placeholder="Nome da barbearia" autofocus></label><div class="field-pair"><label>Cidade<input name="city" required maxlength="100" value="${esc(c.city)}"></label><label>Segmento<input name="segment" required maxlength="100" value="${esc(c.segment)}"></label></div><label>Telefone (opcional)<input name="phone" maxlength="30" placeholder="Telefone divulgado pelo comércio"></label><label>Notas<textarea name="notes" placeholder="Onde você encontrou o negócio?"></textarea></label><p class="field-help">O cadastro não autoriza o envio de mensagens.</p><button class="button primary" type="submit">Cadastrar oportunidade</button><p class="form-error" role="alert"></p></form>`);
+}
+function importModal() {
+  openModal('Importar oportunidades',`<p class="modal-intro">Até 200 registros por lote. Duplicados por nome e cidade serão identificados. Importe apenas dados que você pode usar.</p><form data-form="import"><label>Arquivo CSV<input type="file" name="file" accept=".csv,text/csv" required></label><p class="field-help">Coluna obrigatória: <code>name</code>. Opcionais: <code>city, segment, phone, notes</code>. Use vírgulas como separador.</p><pre>name,city,segment,phone,notes
+Nome do comércio,Osasco,Barbearias,,Fonte da oportunidade</pre><button class="button primary" type="submit">Importar arquivo</button><p class="form-error" role="alert"></p></form>`);
+}
+document.addEventListener('click', async event => {
+  const button = event.target.closest('[data-action]');
+  if (!button || button.disabled) return;
+  const {action,id,stage,page} = button.dataset;
+  try {
+    if (action.startsWith('search-')) {await handleSearchAction(button); return;}
+    if (action==='close') return $('#modal').close();
+    if (action==='new') return newModal();
+    if (action==='import') return importModal();
+    if (action==='detail') return detail(id);
+    if (action==='navigate') {location.hash=page; return;}
+    if (action==='stage') {filter=stage; location.hash='leads'; if(current==='leads') render(); return;}
+    if (action==='filter') {filter=stage; render(); return;}
+    button.disabled = true;
+    if (action==='copy') {await navigator.clipboard.writeText($('#message-draft').value); notify('Texto copiado. Nenhuma mensagem enviada.'); button.disabled=false; return;}
+    if (action==='demo') {await api('/api/demo',{}); await refresh(); notify('Exemplos fictícios carregados. Nenhum contato será feito.'); return;}
+    const l = leadById(id);
+    const payload = {revision:l.revision};
+    if (action==='generate') await api(`/api/leads/${id}/preview`,payload);
+    if (action==='confirm-fact') await api(`/api/leads/${id}/confirm-fact`,{...payload,fact_id:button.dataset.fact});
+    if (action==='remove-fact') await api(`/api/leads/${id}/remove-fact`,{...payload,fact_id:button.dataset.fact});
+    if (action==='archive') await api(`/api/leads/${id}/archive`,payload);
+    if (action==='proposal') await api(`/api/leads/${id}/proposal`,payload);
+    if (action==='message') {
+      const result = await api(`/api/leads/${id}/message`,payload);
+      const link = `${state.commerce?.config.public_base || location.origin}/preview/${l.preview.token}`;
+      openModal('Mensagem em rascunho',`<p class="modal-intro">Texto preparado para revisão. WhatsApp não conectado; nenhum envio foi realizado.</p><label>Mensagem<textarea id="message-draft" class="message-draft" readonly>${esc(result.message.replace('[link da demonstração]',link))}</textarea></label><button class="button primary" data-action="copy">Copiar texto</button>`); return;
+    }
+    await refresh();
+    if ($('#modal').open) detail(id);
+    notify({generate:'Demonstração gerada.', 'confirm-fact':'Informação confirmada.', 'remove-fact':'Fonte removida. A versão anterior precisa ser atualizada.',archive:'Situação da oportunidade atualizada.',proposal:'Proposta preparada. Nenhuma cobrança realizada.'}[action]||'Salvo.');
+  } catch(error) {notify(error.message,true); button.disabled=false;}
+});
+document.addEventListener('submit',async event=>{
+  const form = event.target.closest('[data-form]'); if(!form)return;
+  event.preventDefault(); const kind=form.dataset.form, id=form.dataset.id;
+  const button=$('[type="submit"]',form), errorBox=$('.form-error',form); errorBox.textContent=''; button.disabled=true;
+  try {
+    const fd=new FormData(form), payload=Object.fromEntries(fd);
+    let result;
+    if(kind==='settings') {payload.auto_preview=fd.has('auto_preview'); await api('/api/settings',payload); await refresh(); notify('Configurações salvas.');}
+    else if(kind==='import') {
+      const file=fd.get('file'); if(file.size>1000000)throw new Error('Arquivo acima do limite de 1 MB.');
+      result=await api('/api/import',{csv:await file.text()}); await refresh();
+      openModal('Importação concluída',`<div class="import-result"><strong>${result.added}</strong><p>oportunidades cadastradas</p></div>${result.rejected.length?`<h3>Linhas não importadas</h3><ul class="blockers">${result.rejected.map(r=>`<li>Linha ${r.line}: ${esc(r.reason)}</li>`).join('')}</ul>`:'<p class="success-line">✓ Todas as linhas foram processadas.</p>'}<button class="button primary" data-action="close">Concluir</button>`);
+    } else if(kind==='new') {result=await api('/api/leads',payload); await refresh(); detail(result.id); notify('Oportunidade cadastrada.');}
+    else {payload.revision=leadById(id).revision; if(kind==='fact')payload.verified=fd.has('verified'); if(kind==='consent')payload.allowed=fd.has('allowed'); await api(`/api/leads/${id}/${kind}`,payload); await refresh(); detail(id); notify('Registro salvo.');}
+  } catch(error) {errorBox.textContent=error.message;}
+  finally {button.disabled=false;}
+});
+document.addEventListener('input', event=>{
+  if(event.target.id==='search') {const position=event.target.selectionStart; query=event.target.value; render(); $('#search').focus(); $('#search').setSelectionRange(position,position);}
+});
+window.addEventListener('hashchange',render);
+window.addEventListener('DOMContentLoaded',()=>{refresh().catch(error=>{$('#content').innerHTML=`<section class="panel empty"><h1>Não foi possível carregar a operação.</h1><p>${esc(error.message)}</p><p>Confira se o servidor local está em execução e recarregue a página.</p></section>`;});});

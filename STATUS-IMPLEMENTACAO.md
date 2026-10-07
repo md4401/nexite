@@ -1,0 +1,44 @@
+# Implementação — 6 de outubro de 2026
+
+A base comercial foi implementada e testada localmente. **O sistema ainda não está validado para vender sozinho em produção.** Nenhuma mensagem real, cobrança ou venda foi executada nesta implementação. A operação ao vivo e a rotina automática permanecem desativadas.
+
+## Entregue nesta etapa
+
+| Parte | Resultado concreto |
+|---|---|
+| Qualificação | Diagnóstico de identidade, segmento/cidade do piloto, fatos essenciais, conflitos e evidência de ausência de site. Não transforma pesquisa incompleta em confirmação. |
+| Produção | Três layouts responsivos, conteúdo confirmado, prévias sem indexação, versão e aprovação. |
+| Fila | Persistência, pausa global/individual, retomada, exceções e proteção contra repetição de execução incerta. |
+| Busca recorrente | Agendamento limitado e configurável, inicialmente desligado; reaproveita a pesquisa existente. |
+| Entrada comercial | Formulário voluntário, portal privado e validação por mensagem iniciada pelo cliente. Telefone público não autoriza envio. |
+| Revisão | Correções de dados antes do pedido geram nova versão; alterações posteriores entram para conferência humana. |
+| Atendimento | Respostas determinísticas sobre oferta, aprovação, pagamento e entrega; cancelamento, janela de atendimento e transferência para humano. Conversas visíveis ao operador. |
+| Integrações | Adaptadores WhatsApp/Meta e Mercado Pago; assinaturas, deduplicação, status de entrega e consulta do pagamento. Ainda sem homologação nas contas reais. |
+| Pedidos | Valores imutáveis, aprovação da mesma versão, validação de valor/moeda/recebedor e entrega somente após pagamento confirmado. |
+| Entrega | HTML final e ZIP pelo próprio servidor. Não registra domínio nem provisiona hospedagem externa. |
+| Operação | Configuração privada persistente, autenticação para uso remoto, backup diário e CLI de backup/restauração. |
+| Demonstração | Simulação completa de oito etapas com banco temporário e provedores falsos, sem alterar oportunidades reais. |
+
+A chave do Maps que já estava configurada foi preservada no arquivo privado `.env` durante a atualização. Ela não foi exibida nem incluída no pacote. A presença da chave não confirma que a API está autorizada na conta Google.
+
+## O que depende do responsável
+
+1. **Oferta:** confirmar preço de implantação, mensalidade, escopo, revisões, domínio, suporte, cancelamento/reembolso, termos e orçamento. Os valores existentes do painel foram preservados; a oferta não foi aprovada automaticamente.
+2. **WhatsApp oficial:** disponibilizar conta/número, credenciais e configurações da Meta; registrar e testar o webhook; definir o canal de atendimento humano. O fluxo atual recebe clientes que iniciam a conversa. Campanhas que iniciam conversas por templates exigem implementação e aprovação próprias.
+3. **Pagamento:** disponibilizar conta/credenciais Mercado Pago, ID do recebedor e segredo do webhook; concluir os testes oficiais da conta e um pagamento controlado. O adaptador está implementado; a conta não foi homologada.
+4. **Infraestrutura:** escolher e autorizar servidor permanente, domínio da operação, HTTPS, disponibilidade e cópias externas. A aplicação local não fica acessível aos comerciantes pela internet.
+5. **Captação:** definir um canal autorizado para levar interessados ao formulário/WhatsApp. Uma lista de telefones encontrados na pesquisa não substitui autorização.
+6. **Piloto real:** autorizar os limites e a ativação da operação após as verificações de contas, dados e oferta; acompanhar as primeiras vendas e exceções. Essa validação comercial não pode ser substituída pela simulação.
+
+Não é necessário enviar segredos na conversa. Os campos necessários estão em `.env.example`; a configuração e o roteiro de ativação estão em `OPERACAO.md`.
+
+## Desenvolvimento ainda pendente
+
+- Assinatura mensal, renovação, inadimplência e eventual emissão fiscal.
+- Templates para iniciar conversas fora da janela de atendimento, se esse canal for adotado.
+- Provisionamento automático de domínio/DNS e hospedagem externa de cada cliente.
+- Atendimento livre por LLM e edição de design além dos layouts e correções implementados, se fizerem parte da oferta.
+- Retenção/exclusão de dados, observabilidade, custos por integração e recuperação ampliada para escala.
+- Homologação dos provedores e validação real de conversão, margem e estabilidade.
+
+Esses itens exigem trabalho adicional, além das credenciais e decisões do responsável. O fluxo básico de venda de uma implantação está conectado em código, mas o objetivo de 100% só estará comprovado após o piloto real.

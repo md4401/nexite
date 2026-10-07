@@ -1,0 +1,59 @@
+import os
+import unittest
+from unittest.mock import Mock, patch
+
+from api.index import configuration_issues, handler
+
+
+class ServerlessTests(unittest.TestCase):
+    def setUp(self):
+        self.request = handler.__new__(handler)
+        self.request.reply = Mock()
+        self.request.path = '/api/state'
+        self.request.headers = {}
+        self.request.host_ok = Mock(return_value=True)
+        self.env = {
+            'VITRINE_OPERATOR_PASSWORD': 'test-password-only-123456',
+            'VITRINE_SESSION_SECRET': 's' * 40,
+            'VITRINE_PUBLIC_BASE': 'https://nexite.example',
+            'NEXITE_DATABASE_URL': 'postgresql://test:example@db.example/postgres',
+            'CRON_SECRET': 'c' * 40,
+        }
+
+    def test_cloud_fails_closed_without_required_configuration(self):
+        with patch.dict(os.environ, {}, clear=True), patch('server.Handler.do_GET') as local:
+            self.request.do_GET()
+        self.assertEqual(self.request.reply.call_args.args[0], 503)
+        local.assert_not_called()
+
+    def test_valid_config_keeps_existing_operator_authentication(self):
+        with patch.dict(os.environ, self.env, clear=True), patch('server.Handler.do_GET') as local:
+            self.assertEqual(configuration_issues(), [])
+            self.request.do_GET()
+        local.assert_called_once()
+
+    def test_cron_requires_exact_secret_and_never_runs_on_missing_auth(self):
+        self.request.path = '/api/cron'
+        with patch.dict(os.environ, self.env, clear=True), patch('api.index.tick') as tick:
+            self.request.do_GET()
+            self.assertEqual(self.request.reply.call_args.args[0], 401)
+            tick.assert_not_called()
+            self.request.headers['Authorization'] = 'Bearer ' + self.env['CRON_SECRET']
+            tick.return_value = {'ok': True}
+            self.request.do_GET()
+            tick.assert_called_once()
+            self.assertEqual(self.request.reply.call_args.args, (200, {'ok': True}))
+
+    def test_invalid_host_and_database_error_are_safe(self):
+        with patch.dict(os.environ, self.env, clear=True), patch('server.Handler.do_GET', side_effect=RuntimeError('private password')):
+            self.request.host_ok.return_value = False
+            self.request.do_GET()
+            self.assertEqual(self.request.reply.call_args.args[0], 403)
+            self.request.host_ok.return_value = True
+            self.request.do_GET()
+            self.assertEqual(self.request.reply.call_args.args[0], 503)
+            self.assertNotIn('private password', str(self.request.reply.call_args))
+
+
+if __name__ == '__main__':
+    unittest.main()

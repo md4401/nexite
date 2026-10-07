@@ -1,0 +1,144 @@
+import base64
+from contextlib import closing
+from http.client import HTTPConnection
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlencode
+from http.server import ThreadingHTTPServer
+
+import server
+import operations
+
+
+class CommerceHttpTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_db_path = server.DB_PATH
+        self.old_csrf_secret = server.CSRF_SECRET
+        self.old_rate_limiter = server.RATE_LIMITER
+        server.DB_PATH = Path(self.temp.name) / 'http-test.sqlite3'
+        server.CSRF_SECRET = b'test-session-secret-for-http-tests-only'
+        server.RATE_LIMITER = operations.RateLimiter()
+        self.env = patch.dict(os.environ, {
+            'VITRINE_OPERATOR_PASSWORD': 'local-test-password-123',
+            'VITRINE_PUBLIC_BASE': '',
+            'VITRINE_SESSION_SECRET': 'test-session-secret-for-http-tests-only',
+            'META_APP_SECRET': 'test-meta-secret',
+            'MERCADOPAGO_WEBHOOK_SECRET': 'test-mp-secret',
+            'VITRINE_LIVE': '0',
+        })
+        self.env.start()
+        server.init_db()
+        server.DISCOVERY.init()
+        self.httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+        self.host = f'127.0.0.1:{self.httpd.server_port}'
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=2)
+        server.DB_PATH = self.old_db_path
+        server.CSRF_SECRET = self.old_csrf_secret
+        server.RATE_LIMITER = self.old_rate_limiter
+        self.env.stop()
+        self.temp.cleanup()
+
+    def request(self, method, path, body=None, headers=None, host=None):
+        connection = HTTPConnection('127.0.0.1', self.httpd.server_port, timeout=3)
+        request_headers = {'Host': host or self.host}
+        request_headers.update(headers or {})
+        connection.request(method, path, body=body, headers=request_headers)
+        response = connection.getresponse()
+        result = response.status, dict(response.getheaders()), response.read()
+        connection.close()
+        return result
+
+    def admin_header(self):
+        value = base64.b64encode(b'admin:local-test-password-123').decode()
+        return {'Authorization': 'Basic ' + value}
+
+    def add_lead(self, name, phone):
+        with server.connect() as db:
+            return server.new_lead(db, {'name': name, 'city': 'Osasco', 'segment': 'Barbearias', 'phone': phone})
+
+    def test_intake_requires_valid_origin_and_csrf_then_isolates_portals(self):
+        status, _, page = self.request('GET', '/comece')
+        self.assertEqual(status, 200)
+        token = re.search(rb'name="csrf" value="([^"]+)"', page).group(1).decode()
+        form = urlencode({
+            'csrf': token, 'name': 'Barbearia Horizonte', 'person': 'Ana Silva',
+            'phone': '11987654321', 'address': 'Rua das Flores, 100, Osasco',
+            'services': 'Corte masculino', 'no_site': 'on', 'consent': 'on',
+        })
+        headers = {'Content-Type': 'application/x-www-form-urlencoded', 'Origin': 'https://attacker.example'}
+        status, _, _ = self.request('POST', '/public/intake', form, headers)
+        self.assertEqual(status, 403)
+        headers['Origin'] = f'http://{self.host}'
+        status, _, _ = self.request('POST', '/public/intake', form.replace(token, 'invalid'), headers)
+        self.assertEqual(status, 400)
+        status, response_headers, _ = self.request('POST', '/public/intake', form, headers)
+        self.assertEqual(status, 303)
+        first_path = response_headers['Location']
+        status, _, first_page = self.request('GET', first_path)
+        self.assertEqual(status, 200)
+        self.assertIn(b'Barbearia Horizonte', first_page)
+
+        other = self.add_lead('Barbearia Estacao', '5511987654322')
+        second = server.COMMERCE.portal(other['id'])
+        status, _, second_page = self.request('GET', second['path'])
+        self.assertEqual(status, 200)
+        self.assertIn(b'Barbearia Estacao', second_page)
+        self.assertNotIn(b'Barbearia Horizonte', second_page)
+        status, _, refreshed_first_page = self.request('GET', first_path)
+        self.assertEqual(status, 200)
+        self.assertNotIn(b'Barbearia Estacao', refreshed_first_page)
+        status, _, response = self.request('GET', '/cliente/' + 'A' * 40)
+        self.assertEqual(status, 404)
+
+    def test_host_guard_private_auth_and_public_checkout_return(self):
+        status, _, _ = self.request('GET', '/api/state', host='attacker.example')
+        self.assertEqual(status, 403)
+        status, _, _ = self.request('GET', '/api/state')
+        self.assertEqual(status, 401)
+        status, _, _ = self.request('GET', '/api/state', headers=self.admin_header())
+        self.assertEqual(status, 200)
+
+        lead = self.add_lead('Barbearia Horizonte', '11987654321')
+        order = {'id': 'order123', 'lead_id': lead['id'], 'version': 1, 'status': 'awaiting_payment',
+                 'price': '497.00', 'currency': 'BRL', 'checkout_url': 'https://pay.example/checkout'}
+        with server.connect() as db:
+            db.execute('INSERT INTO commerce_orders VALUES(?,?,?,?,?)',
+                       (order['id'], lead['id'], 1, order['status'], json.dumps(order)))
+        status, _, page = self.request('GET', '/checkout/return?collection_status=approved&external_reference=order123')
+        self.assertEqual(status, 200)
+        self.assertIn('não confirma o pagamento'.encode(), page)
+        with closing(sqlite3.connect(server.DB_PATH)) as db:
+            stored = json.loads(db.execute('SELECT data FROM commerce_orders WHERE id=?', (order['id'],)).fetchone()[0])
+        self.assertEqual(stored['status'], 'awaiting_payment')
+
+    def test_invalid_provider_signatures_do_not_process_webhooks(self):
+        status, _, _ = self.request('POST', '/webhooks/whatsapp', b'{"entry":[]}', {
+            'Content-Type': 'application/json', 'Content-Length': '12', 'X-Hub-Signature-256': 'sha256=' + '0' * 64,
+        })
+        self.assertEqual(status, 403)
+        status, _, _ = self.request('POST', '/webhooks/mercadopago?data.id=12345', b'{}', {
+            'Content-Type': 'application/json', 'Content-Length': '2', 'X-Request-Id': 'request-1',
+            'X-Signature': 'ts=1,v1=' + '0' * 64,
+        })
+        self.assertEqual(status, 403)
+        with closing(sqlite3.connect(server.DB_PATH)) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM commerce_messages').fetchone()[0], 0)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM commerce_webhooks').fetchone()[0], 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

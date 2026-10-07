@@ -1,0 +1,36 @@
+{
+  "mode": "isolated-commerce-fixture",
+  "checks": [
+    "Propostas shows the collapsed automation disclosure and renders the successful 8-step simulation report",
+    "1440px proposals and simulation report: no horizontal overflow",
+    "Automation settings validate the message limit and save without enabling automation or approving the offer",
+    "390px proposals and simulation report: no horizontal overflow",
+    "Public intake creates a private customer portal with unverified facts and no configured WhatsApp channel",
+    "Detail modal saves the selected layout and queues the opportunity",
+    "390px detail modal and commerce controls: no horizontal overflow"
+  ],
+  "screenshots": [
+    "commerce-desktop.png",
+    "commerce-mobile.png"
+  ],
+  "errors": [],
+  "viewports": [
+    {
+      "width": 390,
+      "height": 844
+    }
+  ],
+  "server": "loopback fixture with temporary SQLite database",
+  "simulationSteps": [
+    "Cadastro recebido",
+    "Telefone e autorização validados",
+    "Demonstração gerada",
+    "Versão aprovada",
+    "Pedido criado",
+    "Pagamento simulado conferido",
+    "Entrega simulada gerada",
+    "Dados isolados"
+  ],
+  "intakeOrigin": "http://localhost:49942",
+  "passed": true
+}

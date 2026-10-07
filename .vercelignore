@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+data
+backups
+.venv
+test-output
+tests
+node_modules
+__pycache__
+*.zip
+*.sqlite3
+*.sqlite3-*

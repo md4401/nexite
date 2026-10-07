@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#183e35"><title>Nexite — operação de sites</title>
+  <link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+  <script src="/research.js" defer></script>
+  <script src="/commerce.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <a class="header-brand" href="#overview" aria-label="Nexite — início"><svg viewBox="0 0 40 32" aria-hidden="true"><path d="M4 30V2h8l16 17V2h8v28h-8L12 13v17z" fill="currentColor"/></svg><span>Nexite</span></a>
+      <nav id="navigation" aria-label="Menu principal"></nav>
+      <div class="header-tools"><a class="operator-avatar" href="#settings" aria-label="Configurações da operação" title="Configurações"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg></a></div>
+    </header>
+    <div class="main-shell">
+      <main id="content" tabindex="-1"></main>
+      <footer class="app-footer">Nexite <span>Operação local</span></footer>
+    </div>
+  </div>
+  <dialog id="modal" aria-labelledby="modal-title"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

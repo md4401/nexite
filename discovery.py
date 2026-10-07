@@ -1,0 +1,1145 @@
+"""Public search, evidence extraction and bounded background discovery jobs."""
+from __future__ import annotations
+import importlib.util
+import ipaddress
+import json
+import os
+import re
+import secrets
+import socket
+import threading
+import time
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from html import unescape
+from html.parser import HTMLParser
+from urllib import error, request, robotparser
+from urllib.parse import quote, unquote, urlencode, urljoin, urlparse, urlunparse
+
+SOURCE_NAMES = {'web': 'Web', 'instagram': 'Instagram', 'facebook': 'Facebook', 'maps': 'Google Maps'}
+SOCIAL = ('instagram.com', 'facebook.com', 'fb.com', 'fb.me', 'linktr.ee', 'wa.me', 'whatsapp.com', 'youtube.com', 'tiktok.com', 'linkedin.com', 'pinterest.com', 'x.com', 'twitter.com')
+DIRECTORIES = ('booksy.com', 'appbarber.com.br', 'solutudo.com.br', 'cylex.com.br', 'locaisdobrasil.com.br', 'starofservice.com.br', 'osascofacil.com.br', 'buscacidade.com.br', 'google.com', 'google.com.br', 'bing.com', 'yelp.com', 'guiamais.com.br', 'guiafacil.com', 'todosnegocios.com', 'fresha.com', 'trinks.com')
+USER_AGENT = 'VitrineResearch/0.2 (public-business-research; local operator)'
+MAX_LEADS = 100
+MAX_PENDING = 10
+QUERY_INTERVAL = 1.0
+RETRY_DELAY = 5.0
+SERVICES = ('corte de cabelo', 'corte masculino', 'corte infantil', 'corte feminino',
+            'barba', 'barboterapia', 'sobrancelha', 'pigmentação', 'coloração',
+            'hidratação', 'progressiva', 'degradê', 'fade', 'platinado',
+            'manicure', 'pedicure', 'banho e tosa')
+RUNNING = {}
+RUN_LOCK = threading.RLock()
+LIVE_MAPS = {}  # Google Places content is transient and never copied into SQLite.
+DISCOVERY_LEASE_SECONDS = 240
+
+
+def cloud_mode():
+    return bool(os.environ.get('VERCEL') or os.environ.get('NEXITE_SERVERLESS') == '1')
+
+
+class CloudDeadlineExceeded(Exception):
+    """A bounded discovery slice ended and must be resumed by a later invocation."""
+
+
+class CloudStop:
+    """Event-compatible cancellation/deadline guard for one leased cloud job."""
+    def __init__(self, service, job_id, owner, max_seconds):
+        self.service, self.job_id, self.owner = service, job_id, owner
+        self.deadline = time.monotonic() + max_seconds
+        self.local = threading.Event()
+
+    def is_set(self):
+        if self.local.is_set():
+            return True
+        if time.monotonic() >= self.deadline:
+            raise CloudDeadlineExceeded()
+        with self.service.connect() as db:
+            row = db.execute('SELECT data FROM discovery_jobs WHERE id=?', (self.job_id,)).fetchone()
+        if not row:
+            return True
+        job = json.loads(row['data'])
+        return job.get('status') != 'running' or job.get('lease_owner') != self.owner
+
+    def wait(self, timeout=None):
+        if self.is_set():
+            return True
+        remaining = max(0, self.deadline - time.monotonic())
+        if timeout is None:
+            timeout = remaining
+        self.local.wait(min(max(0, timeout), remaining))
+        if self.local.is_set():
+            return True
+        if time.monotonic() >= self.deadline:
+            raise CloudDeadlineExceeded()
+        return False
+
+    def set(self):
+        self.local.set()
+
+
+def timestamp():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def normalize(text):
+    text = ''.join(c for c in unicodedata.normalize('NFKD', str(text)).casefold() if not unicodedata.combining(c))
+    return re.sub(r'[^a-z0-9]+', ' ', text).strip()
+
+
+def domain(url):
+    return (urlparse(url).hostname or '').lower().removeprefix('www.')
+
+
+def on_domain(host, suffixes):
+    return any(host == d or host.endswith('.' + d) for d in suffixes)
+
+
+def source_type(url):
+    host = domain(url)
+    if on_domain(host, ('instagram.com',)):
+        return 'instagram'
+    if on_domain(host, ('facebook.com', 'fb.com')):
+        return 'facebook'
+    if on_domain(host, ('google.com', 'google.com.br', 'maps.google.com')) and ('maps' in url or '/place/' in url):
+        return 'maps'
+    return 'web'
+
+
+def clean_url(url):
+    parsed = urlparse(str(url))
+    if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+        return ''
+    # Read public pages only; some storefronts mutate carts through GET links.
+    if re.search(r'(?:^|&)(?:add[-_]to[-_]cart|remove_item|delete|logout)=',unquote(parsed.query),re.I):
+        return ''
+    return urlunparse((parsed.scheme, parsed.netloc, parsed.path or '/', '', parsed.query, ''))[:2000]
+
+
+def safe_url(url):
+    clean = clean_url(url)
+    if not clean:
+        raise ValueError('Endereço de fonte inválido.')
+    parsed = urlparse(clean)
+    if parsed.port not in (None, 80, 443):
+        raise ValueError('Porta da fonte não permitida.')
+    addresses = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80))
+    if not addresses or any(not ipaddress.ip_address(a[4][0]).is_global for a in addresses):
+        raise ValueError('Fontes locais ou privadas não podem ser pesquisadas.')
+    return clean
+
+
+class SafeRedirect(request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return super().redirect_request(req, fp, code, msg, headers, safe_url(newurl))
+
+
+def fetch_public(url, max_bytes=650000):
+    url = safe_url(url)
+    opener = request.build_opener(SafeRedirect())
+    with opener.open(request.Request(url, headers={'User-Agent': USER_AGENT, 'Accept': 'text/html,application/xhtml+xml'}), timeout=8) as response:
+        content_type = response.headers.get_content_type()
+        if content_type not in ('text/html', 'application/xhtml+xml', 'text/plain'):
+            raise ValueError('A fonte não é uma página de texto.')
+        raw = response.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise ValueError('Página acima do limite de pesquisa.')
+        return raw.decode(response.headers.get_content_charset() or 'utf-8', errors='replace'), response.url
+
+
+def robots_allows(url, cache=None):
+    parsed = urlparse(safe_url(url))
+    robots_url = f'{parsed.scheme}://{parsed.netloc}/robots.txt'
+    if cache is not None and robots_url in cache:
+        rule=cache[robots_url]
+        return rule if isinstance(rule,bool) else rule.can_fetch(USER_AGENT,url)
+    parser = robotparser.RobotFileParser()
+    try:
+        text, _ = fetch_public(robots_url, 80000)
+        parser.parse(text.splitlines())
+        if cache is not None:cache[robots_url]=parser
+        return parser.can_fetch(USER_AGENT, url)
+    except error.HTTPError as exc:
+        if cache is not None:cache[robots_url]=exc.code==404
+        return exc.code == 404
+    except Exception:
+        if cache is not None:cache[robots_url]=False
+        return False
+
+
+class PageParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.text, self.links, self.jsonld = [], [], []
+        self.hidden = 0
+        self.in_json = False
+        self.buffer = []
+        self.meta, self.images = {}, []
+        self.anchor, self.link_labels = None, {}
+
+    def handle_starttag(self, tag, attrs):
+        attrs = {key:value or '' for key,value in attrs}
+        if tag in ('script', 'style', 'noscript'):
+            self.hidden += 1
+        if tag == 'script' and attrs.get('type', '').lower() == 'application/ld+json':
+            self.in_json, self.buffer = True, []
+        if tag == 'a' and attrs.get('href'):
+            self.links.append(attrs['href'])
+            self.anchor=(attrs['href'],[])
+        if tag == 'meta':
+            key = attrs.get('property', attrs.get('name', '')).lower()
+            if key in ('description', 'og:description', 'og:title', 'og:image'):
+                self.meta[key] = attrs.get('content', '')[:1500]
+        if tag == 'img' and attrs.get('src'):
+            self.images.append((attrs['src'], attrs.get('alt', '')[:150]))
+        if tag in ('p', 'div', 'li', 'h1', 'h2', 'h3', 'br', 'address', 'tr') and not self.hidden:
+            self.text.append('\n')
+
+    def handle_endtag(self, tag):
+        if tag=='a' and self.anchor:
+            self.link_labels[self.anchor[0]]=' '.join(self.anchor[1])[:200]
+            self.anchor=None
+        if tag == 'script' and self.in_json:
+            try:
+                self.jsonld.append(json.loads(''.join(self.buffer)))
+            except (ValueError, TypeError):
+                pass
+            self.in_json = False
+        if tag in ('script', 'style', 'noscript'):
+            self.hidden = max(0, self.hidden - 1)
+
+    def handle_data(self, data):
+        if self.in_json:
+            self.buffer.append(data)
+        elif not self.hidden and data.strip():
+            self.text.append(data.strip())
+            if self.anchor:self.anchor[1].append(data.strip()[:200])
+
+
+def schema_nodes(obj):
+    if isinstance(obj, list):
+        for child in obj:
+            yield from schema_nodes(child)
+    elif isinstance(obj, dict):
+        yield obj
+        if '@graph' in obj:
+            yield from schema_nodes(obj['@graph'])
+
+
+def name_tokens(name):
+    return {t for t in normalize(name).split() if t not in {'barbearia', 'barbearias', 'barber', 'shop', 'de', 'do', 'da', 'em', 'osasco', 'sp', 'sao', 'paulo', 'unidade'} and len(t) > 2}
+
+
+def identity_matches(name, text):
+    tokens = name_tokens(name)
+    words = set(normalize(text).split())
+    if tokens:
+        return len(tokens & words) / len(tokens) >= .66
+    return normalize(name) in normalize(text)
+
+
+def candidate_name(result, city):
+    title = unescape(result.get('title', '')).strip()
+    title = re.split(r'\s*[-–—]\s*(?:Instagram|Facebook|Google Maps|Faça|Faca|Agende|Booksy|Barbearia em)\b', title, flags=re.I)[0]
+    title = re.sub(r'\s*\(@.*$', '', title)
+    title = re.split(r'\s*\|\s*', title)[0]
+    title = re.sub(r'\s*[-–—]\s*' + re.escape(city) + r'\s*$', '', title, flags=re.I)
+    title = re.sub(r'\s+', ' ', title).strip(' -–—|')
+    if len(title) < 3 or len(title) > 120:
+        return ''
+    norm = normalize(title)
+    if re.search(r'\b(melhores|perto de mim|resultados|encontre|reels|popular|imprensa|facebook|instagram|servico de barbearia)\b', norm):
+        return ''
+    if norm in {normalize('Barbearias em ' + city), normalize('Barbearia em ' + city)}:
+        return ''
+    if norm in {'barbearia','barbearias','barber shop','barbershop','salao','salao de beleza','pet shop','loja'}:
+        return ''
+    return title
+
+
+def result_matches(name, result, city):
+    # Search snippets may concatenate neighboring businesses; compare the primary title only.
+    primary = candidate_name(result, city)
+    if not primary:
+        return False
+    located=normalize(city) in normalize(' '.join(str(result.get(k,'')) for k in ('title','snippet','url')))
+    own_site=result.get('source')=='web' and not on_domain(domain(result['url']),SOCIAL+DIRECTORIES) and own_domain_candidate(name,result['url'])
+    if not located and not own_site:
+        return False
+    tokens = name_tokens(name)
+    if not tokens:
+        return normalize(primary) == normalize(name)
+    other=name_tokens(primary)-{'home','inicio','oficial','site'}
+    return bool(other) and len(tokens & other)/len(tokens)>=.66 and len(tokens & other)/len(other)>=.66
+
+
+def own_domain_candidate(name, url):
+    host = normalize(domain(url)).replace(' ', '')
+    tokens = name_tokens(name)
+    if tokens:
+        return sum(t in host for t in tokens) / len(tokens) >= .66
+    return normalize(name).replace(' ', '') in host
+
+
+def profile_result(result):
+    parsed = urlparse(result['url'])
+    parts = [p for p in parsed.path.split('/') if p]
+    if result['source'] == 'instagram':
+        return len(parts) == 1 and parts[0] not in ('explore', 'popular', 'accounts', 'p', 'reel', 'reels', 'stories')
+    if result['source'] == 'facebook':
+        return bool(parts) and parts[0] not in ('reel', 'watch', 'groups', 'events', 'login', 'share', 'sharer.php') and 'posts' not in parts and 'videos' not in parts
+    return True
+
+
+def search(query, limit=8, page=1):
+    from ddgs import DDGS
+    from ddgs.exceptions import DDGSException
+    try:
+        results = DDGS(timeout=15).text(query, region='br-pt', safesearch='moderate', max_results=limit, page=page,
+                                      backend='google,duckduckgo,brave,mojeek,yahoo')
+    except DDGSException as exc:
+        if str(exc).strip().rstrip('.')=='No results found':return []
+        raise
+    normalized = []
+    seen = set()
+    for item in results:
+        url = clean_url(item.get('href', ''))
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        normalized.append({'title': str(item.get('title', ''))[:200], 'url': url,
+                           'snippet': str(item.get('body', ''))[:450], 'source': source_type(url), 'at': timestamp()})
+    return normalized
+
+
+def search_failure(exc):
+    detail=(type(exc).__name__+' '+str(exc)).casefold()
+    if re.search(r'ratelimit|rate limit|too many|\b429\b',detail):return 'limite temporário de requisições do provedor'
+    if re.search(r'\b403\b|forbidden|captcha|challenge',detail):return 'acesso bloqueado pelo provedor'
+    if re.search(r'timeout|timed out',detail):return 'tempo de resposta excedido'
+    if re.search(r'certificate|ssl|tls',detail):return 'falha ao validar a conexão segura'
+    if re.search(r'connect|network|10061',detail):return 'falha de conexão com o provedor'
+    return 'provedor de busca indisponível'
+
+
+def maps_places(query, limit):
+    key = os.environ.get('GOOGLE_MAPS_API_KEY', '').strip()
+    if not key:
+        return []
+    try:
+        places, token = [], ''
+        for _ in range(3):
+            body = {'textQuery':query, 'languageCode':'pt-BR', 'regionCode':'BR', 'pageSize':min(limit,20)}
+            if token:
+                body['pageToken'] = token
+            req = request.Request('https://places.googleapis.com/v1/places:searchText', data=json.dumps(body).encode(),
+                headers={'Content-Type':'application/json','X-Goog-Api-Key':key,
+                         'X-Goog-FieldMask':'places.id,places.displayName,places.formattedAddress,places.googleMapsUri,nextPageToken'})
+            with request.urlopen(req, timeout=12) as response:
+                payload = json.loads(response.read(500000))
+            places.extend(payload.get('places', []))
+            token = payload.get('nextPageToken', '')
+            if len(places) >= limit or not token:
+                break
+        return places[:limit]
+    except error.HTTPError as exc:
+        raise ValueError(f'Google Maps retornou HTTP {exc.code}. Confira a chave e a ativação da Places API.') from None
+    except Exception as exc:
+        raise ValueError(f'Consulta ao Google Maps indisponível ({type(exc).__name__}). Confira a configuração.') from None
+
+
+def maps_details(place_id):
+    key = os.environ.get('GOOGLE_MAPS_API_KEY', '').strip()
+    if not key:
+        raise ValueError('Configure a chave da Places API no painel de pesquisa.')
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', str(place_id)):
+        raise ValueError('Identificador do Google Maps inválido.')
+    req = request.Request('https://places.googleapis.com/v1/places/'+quote(place_id)+'?languageCode=pt-BR',
+        headers={'X-Goog-Api-Key':key,'X-Goog-FieldMask':'id,displayName,formattedAddress,location,nationalPhoneNumber,websiteUri,regularOpeningHours,rating,userRatingCount,googleMapsUri'})
+    try:
+        with request.urlopen(req, timeout=12) as response:
+            return json.loads(response.read(300000))
+    except error.HTTPError as exc:
+        raise ValueError(f'Google Maps retornou HTTP {exc.code}. Confira chave, API e quotas.') from None
+    except Exception as exc:
+        raise ValueError(f'Detalhes do Google Maps indisponíveis ({type(exc).__name__}). Confira a configuração.') from None
+
+
+def suggested_facts(name, sources, city, city_checked=False):
+    facts, seen = [], set()
+    def add(field, value, source, confidence):
+        value = str(value).strip()[:1000]
+        key = (field, normalize(value), source)
+        if value and key not in seen:
+            seen.add(key)
+            facts.append({'field': field, 'value': value, 'source': source, 'verified': False, 'confidence': confidence})
+    non_maps = [s for s in sources if s['source'] != 'maps']
+    if non_maps:
+        add('name', name, non_maps[0]['url'], 'identidade a conferir')
+    for source in non_maps:
+        text = source.get('snippet', '')
+        if not city_checked and normalize(city) not in normalize(text+' '+source.get('title','')+' '+source['url']):
+            continue
+        for phone in re.findall(r'(?:\+55\s*)?\(?\d{2}\)?[\s.-]*9?\d{4}[\s.-]*\d{4}\b', text):
+            add('phone', phone, source['url'], 'trecho indexado')
+        match = re.search(r'\b(?:Rua|R\.|Avenida|Av\.|Alameda|Travessa)\s+[^.;|\n]{3,110}?[,\s]+\d{1,5}\b[^.;|\n]{0,45}', text, re.I)
+        if match:
+            add('address', match[0], source['url'], 'trecho indexado')
+        for term in SERVICES:
+            if re.search(r'\b' + re.escape(term) + r'\b', text, re.I):
+                add('services', term.capitalize(), source['url'], 'trecho indexado')
+        for line in text.splitlines():
+            if re.search(r'\b(?:segunda|terça|quarta|quinta|sexta|sábado|domingo|seg\.?\s+a\s+s[áa]b|hor[áa]rio)\b', line, re.I) and re.search(r'\d{1,2}(?::\d{2}|h)', line):
+                add('hours', line.strip()[:200], source['url'], 'texto público; horário a conferir')
+    return facts
+
+
+def extract_page_facts(text, url, name, city):
+    parser = PageParser()
+    parser.feed(text)
+    facts = []
+    for payload in parser.jsonld:
+        for node in schema_nodes(payload):
+            types = node.get('@type', [])
+            types = [types] if isinstance(types, str) else types
+            if not isinstance(types, list) or not any(t in {'LocalBusiness','HairSalon','BarberShop','HealthAndBeautyBusiness','Store','Organization'} for t in types):
+                continue
+            if not identity_matches(name, str(node.get('name', ''))):
+                continue
+            address = node.get('address')
+            if isinstance(address, dict):
+                locality = str(address.get('addressLocality', ''))
+                if locality and normalize(city) not in normalize(locality):
+                    continue
+                street = str(address.get('streetAddress', ''))
+                address = ', '.join(str(address.get(k,'')) for k in ('streetAddress','addressLocality','addressRegion','postalCode') if address.get(k)) if street else ''
+            for field, value in [('address',address), ('phone',node.get('telephone')), ('hours',node.get('openingHours'))]:
+                if isinstance(value, list):
+                    value = ' · '.join(str(v) for v in value)
+                if isinstance(value, str) and value.strip():
+                    facts.append({'field':field,'value':value[:1000],'source':url,'verified':False,'confidence':'dados estruturados do site'})
+    links = [clean_url(urljoin(url,link)) for link in parser.links]
+    profiles = [link for link in links if link and source_type(link) in ('instagram','facebook')]
+    return facts, list(dict.fromkeys(profiles))[:6]
+
+
+
+def public_link(value, base=''):
+    url = clean_url(urljoin(base, str(value)))
+    if not url:
+        return ''
+    parsed = urlparse(url)
+    host = parsed.hostname or ''
+    if parsed.port not in (None,80,443) or host == 'localhost' or host.endswith(('.localhost','.local','.internal')):
+        return ''
+    try:
+        if not ipaddress.ip_address(host).is_global:
+            return ''
+    except ValueError:
+        pass
+    return url
+
+
+def extract_public_page(text, url, name, city, trusted=False):
+    parser = PageParser(); parser.feed(text)
+    visible = ' '.join(parser.text)
+    visible = re.split(r'(?:Você também pode|Outros negócios|Estabelecimentos próximos|You may also)', visible, flags=re.I)[0][:18000]
+    matching = [n for payload in parser.jsonld for n in schema_nodes(payload)
+                if isinstance(n.get('@type'), (str,list)) and identity_matches(name, n.get('name',''))
+                and any(t in {'LocalBusiness','HairSalon','BarberShop','Store','Organization','HealthAndBeautyBusiness'}
+                        for t in ([n.get('@type')] if isinstance(n.get('@type'),str) else n.get('@type',[])))]
+    localities = [n.get('address',{}).get('addressLocality','') for n in matching if isinstance(n.get('address'),dict)]
+    if localities and all(loc and normalize(city) not in normalize(loc) for loc in localities):
+        return [], [], [], 'Página de outra cidade; dados descartados.'
+    matching=[n for n in matching if not isinstance(n.get('address'),dict) or not n['address'].get('addressLocality') or normalize(city) in normalize(n['address']['addressLocality'])]
+    description = parser.meta.get('description', parser.meta.get('og:description',''))
+    if not (matching or trusted or identity_matches(name, parser.meta.get('og:title','')+' '+description+' '+visible[:1800])):
+        return [], [], [], 'Identidade não confirmada na página; dados descartados.'
+    if not trusted and not any(loc and normalize(city) in normalize(loc) for loc in localities) and normalize(city) not in normalize(description+' '+visible):
+        contact_links=[public_link(href,url) for href in parser.links
+                       if re.search(r'contato|contact|sobre|about',urlparse(urljoin(url,href)).path,re.I)]
+        return [], [link for link in contact_links if link and domain(link)==domain(url)], [], 'Cidade e unidade não confirmadas na página; dados descartados.'
+    if source_type(url) in ('instagram','facebook') and len(visible)<1500 and re.search(r'log in|entrar no|iniciar sess[ãa]o', visible, re.I):
+        return [], [], [], 'Perfil exige login; mantidas apenas as referências indexadas.'
+    facts, profiles = extract_page_facts(text,url,name,city)
+    facts.extend(suggested_facts(name,[{'url':url,'source':source_type(url),'snippet':description+'\n'+visible}],city,city_checked=True)[1:])
+    details, links = [], []
+    def add(kind, value, target=url):
+        if value and len(details)<40:
+            entry={'kind':kind,'value':str(value)[:500],'url':target,'source':url,'at':timestamp(),'verified':False}
+            if not any(e['kind']==kind and e['value']==entry['value'] for e in details):
+                details.append(entry)
+    for href in parser.links:
+        if href.lower().startswith('tel:'):
+            phone = re.sub(r'[^+0-9]','',unquote(href[4:]))
+            if 10<=len(phone.lstrip('+'))<=13:
+                facts.append({'field':'phone','value':phone,'source':url,'verified':False,'confidence':'link de telefone público'})
+        if href.lower().startswith('mailto:'):
+            mail = unquote(href[7:]).split('?')[0]
+            if re.fullmatch(r'[A-Za-z0-9.!#$%&*+/_=?^-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}',mail):
+                add('email',mail)
+        link = public_link(href,url)
+        if not link: continue
+        links.append(link)
+        if not on_domain(domain(link),SOCIAL+DIRECTORIES) and re.search(r'^(site|website)$|\b(site oficial|nosso site|visite o site)\b',normalize(parser.link_labels.get(href,''))):
+            add('website',link)
+        if on_domain(domain(link),('wa.me','api.whatsapp.com','web.whatsapp.com')):
+            add('whatsapp',link)
+        booking_platform=on_domain(domain(link),('booksy.com','appbarber.com.br','trinks.com','fresha.com'))
+        if on_domain(domain(link),('booksy.com',)):
+            booking_platform=bool(re.match(r'^/[a-z]{2}-[a-z]{2}/(?!(?:s|p|account)(?:/|$))[^/]+',urlparse(link).path))
+        if booking_platform or re.search(r'agend|reserva|booking',urlparse(link).path,re.I):
+            add('booking',link)
+    for mail in re.findall(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}',description+' '+visible):
+        add('email',mail)
+    for line in (description+'\n'+visible).splitlines():
+        if re.search(r'R\$\s*\d+[.,]\d{2}',line):
+            for price in re.finditer(r'R\$\s*\d+[.,]\d{2}',line):
+                add('price',line[max(0,price.start()-65):price.end()+40].strip())
+    images=list(parser.images)
+    if parser.meta.get('og:image'): images.insert(0,(parser.meta['og:image'],'Imagem de apresentação'))
+    for image,alt in images[:8]:
+        link=public_link(image,url)
+        if link: add('image',link+' '+alt)
+    for node in matching:
+        structured_links=node.get('sameAs',[])
+        structured_links=structured_links if isinstance(structured_links,list) else [structured_links]
+        for raw_link in [node.get('url','')]+structured_links[:12]:
+            if not isinstance(raw_link,str) or not raw_link:continue
+            link=public_link(raw_link,url)
+            if not link:continue
+            links.append(link)
+            if not on_domain(domain(link),SOCIAL+DIRECTORIES):add('website',link)
+        email=node.get('email')
+        if isinstance(email,str) and re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):add('email',email)
+        for item in node.get('openingHoursSpecification',[]) if isinstance(node.get('openingHoursSpecification'),list) else [node.get('openingHoursSpecification',{})]:
+            if isinstance(item,dict) and item.get('opens') and item.get('closes'):
+                days=item.get('dayOfWeek',[]);days=days if isinstance(days,list) else [days]
+                label=' / '.join(str(d).rsplit('/',1)[-1] for d in days)
+                facts.append({'field':'hours','value':f"{label}: {item['opens']}–{item['closes']}",'source':url,'verified':False,'confidence':'horário estruturado; conferir'})
+        catalog=node.get('hasOfferCatalog',{})
+        if isinstance(catalog,dict):
+            items=catalog.get('itemListElement',[])
+            for item in items[:25] if isinstance(items,list) else []:
+                if not isinstance(item,dict): continue
+                service=item.get('itemOffered',{})
+                if isinstance(service,dict) and isinstance(service.get('name'),str):
+                    facts.append({'field':'services','value':service['name'][:160],'source':url,'verified':False,'confidence':'catálogo estruturado; conferir'})
+                if item.get('price') is not None:
+                    add('price',f"{service.get('name','Serviço') if isinstance(service,dict) else 'Serviço'}: {item.get('priceCurrency','')} {item['price']}")
+    return facts, list(dict.fromkeys(profiles+links)), details, ''
+
+
+def fact_key(field,value):
+    if field=='phone':
+        digits=re.sub(r'\D','',str(value))
+        return digits[2:] if len(digits) in (12,13) and digits.startswith('55') else digits
+    return normalize(value)
+
+
+def compare_evidence(facts):
+    groups={}
+    for fact in facts:
+        key=(fact['field'],fact_key(fact['field'],fact['value']))
+        groups.setdefault(key,{'field':fact['field'],'value':fact['value'],'sources':set()})['sources'].add(domain(fact['source']))
+    # ponytail: concordance across domains is evidence, not proof of independent ownership or truth.
+    agreement=[{'field':v['field'],'value':v['value'],'domains':sorted(v['sources']),'count':len(v['sources'])}
+               for v in groups.values() if len(v['sources'])>1]
+    conflicts=[]
+    for field in ('address','phone','hours'):
+        values=[v['value'] for v in groups.values() if v['field']==field]
+        if len(values)>1: conflicts.append({'field':field,'values':values[:8]})
+    return {'agreement':agreement,'conflicts':conflicts,'requires_review':True}
+
+
+def enrich_public(candidate, city, page_limit, stop, checkpoint=None):
+    roots=[s['url'] for s in candidate['sources'] if s['source']!='maps']
+    roots.sort(key=lambda u:(source_type(u)!='web',on_domain(domain(u),DIRECTORIES)))
+    if candidate.get('_page_queue_initialized'):
+        queue=[(str(item[0]),bool(item[1])) for item in candidate.get('_page_queue',[]) if isinstance(item,(list,tuple)) and len(item)==2]
+    else:
+        queue=[(u,False) for u in dict.fromkeys(roots)][:page_limit]
+        candidate['_page_queue_initialized']=True
+    visited=set(candidate.get('_visited_pages',[])); robots_cache={}
+    candidate.setdefault('details',[]); candidate.setdefault('page_notes',[]); candidate.setdefault('pages_read',0)
+    while queue and len(visited)<page_limit and not stop.is_set():
+        url,trusted=queue.pop(0)
+        if url in visited:continue
+        try:
+            if not robots_allows(url,robots_cache):
+                candidate['page_notes'].append({'url':url,'reason':'Leitura indisponível ou não permitida; referências indexadas preservadas.'})
+            else:
+                text,final=fetch_public(url)
+                final=public_link(final)
+                if final:
+                    facts,links,details,reason=extract_public_page(text,final,candidate['name'],city,trusted and urlparse(final).netloc==urlparse(url).netloc)
+                    if reason:
+                        candidate['page_notes'].append({'url':final,'reason':reason})
+                        for link in links:
+                            if link not in visited:queue.insert(0,(link,False))
+                    else:
+                        candidate['pages_read']+=1
+                        candidate['facts'].extend(facts);candidate['details'].extend(details)
+                        linked_sites={d['value'] for d in details if d['kind']=='website'}
+                        if not any(s['url']==final for s in candidate['sources']):
+                            candidate['sources'].append({'url':final,'source':source_type(final),'title':'Página consultada: '+candidate['name'],'snippet':'Leitura pública; dados a conferir.','at':timestamp()})
+                        for link in links:
+                            host=domain(link)
+                            if not on_domain(domain(final),DIRECTORIES) and source_type(link) in ('instagram','facebook') and profile_result({'url':link,'source':source_type(link)}):
+                                if not any(s['url']==link for s in candidate['sources']):
+                                    candidate['sources'].append({'url':link,'source':source_type(link),'title':'Perfil vinculado por página pública','snippet':'Identidade e unidade a conferir.','at':timestamp()})
+                                    queue.append((link,False))
+                            same_origin=urlparse(link).netloc==urlparse(final).netloc
+                            informative=re.search(r'contato|contact|servi|agend|horario|preco|sobre|about|menu',normalize(urlparse(link).path))
+                            # Follow an external site only from a named profile/hub, never arbitrary tracking/redirect URLs.
+                            own_site=not on_domain(host,SOCIAL+DIRECTORIES) and (own_domain_candidate(candidate['name'],link) or link in linked_sites)
+                            if own_site and link not in candidate['website_candidates']:
+                                candidate['website_candidates'].append(link)
+                            business_route=not on_domain(host,DIRECTORIES+SOCIAL) or urlparse(link).path.startswith(urlparse(final).path.rstrip('/')+'/')
+                            if link not in visited and ((same_origin and informative and business_route) or own_site):
+                                queue.insert(0,(link,same_origin and not on_domain(host,DIRECTORIES+SOCIAL)))
+            visited.add(url)
+            candidate['_visited_pages']=list(visited)
+            candidate['_page_queue']=queue
+            if checkpoint:checkpoint()
+        except CloudDeadlineExceeded:
+            candidate['_page_queue']=[(url,trusted)]+queue
+            candidate['_page_queue_initialized']=True
+            if checkpoint:checkpoint()
+            raise
+        except Exception as exc:
+            candidate['page_notes'].append({'url':url,'reason':'Não foi possível ler esta página ('+type(exc).__name__+').'})
+            visited.add(url)
+            candidate['_visited_pages']=list(visited)
+            candidate['_page_queue']=queue
+            if checkpoint:checkpoint()
+    candidate['_page_queue']=queue
+    unique={}
+    for fact in candidate['facts']:
+        key=(fact['field'],fact_key(fact['field'],fact['value']),fact['source'])
+        unique.setdefault(key,fact)
+    candidate['facts']=list(unique.values())[:150]
+    candidate['details']=list({(d['kind'],d['value'],d['source']):d for d in candidate['details']}.values())[:40]
+    candidate['page_notes']=candidate['page_notes'][:12]
+    candidate['evidence']=compare_evidence(candidate['facts'])
+
+
+def research_coverage(candidate):
+    found={f['field'] for f in candidate['facts']}|{d['kind'] for d in candidate.get('details',[])}
+    fields={'name':'Nome','address':'Endereço','phone':'Telefone','hours':'Horários','services':'Serviços',
+            'email':'E-mail','whatsapp':'WhatsApp','booking':'Agendamento','price':'Preços','image':'Imagens'}
+    return {'found':[label for key,label in fields.items() if key in found],
+            'missing':[label for key,label in fields.items() if key not in found],
+            'domains':len({domain(s['url']) for s in candidate['sources'] if s['source']!='maps'}),
+            'site_checks':candidate.get('site_checks',[])}
+
+def service_status():
+    available = importlib.util.find_spec('ddgs') is not None
+    return {'available':available, 'provider':'Busca pública na web', 'maps_api':bool(os.environ.get('GOOGLE_MAPS_API_KEY')),
+            'sources':{'web':'busca pública' if available else 'dependência pendente',
+                       'instagram':'perfis públicos indexados', 'facebook':'perfis públicos indexados',
+                       'maps':'Places API configurada' if os.environ.get('GOOGLE_MAPS_API_KEY') else 'referências indexadas; Places API sem chave'}}
+
+
+def website_filter(candidate, known_site=False):
+    if known_site or candidate.get('website_candidates') or candidate.get('website_assessment')=='possible_site':
+        return {'eligible':False,'status':'with_site','reason':'Site próprio encontrado ou possível site identificado.'}
+    if not candidate.get('website_check_complete') or candidate.get('website_assessment') not in ('social_only','not_found'):
+        return {'eligible':False,'status':'unresolved','reason':'Verificação de site incompleta; pesquisar novamente.'}
+    return {'eligible':True,'status':'no_site_found','reason':'Nenhum site próprio encontrado nas consultas; conferir antes da oferta.'}
+
+
+class DiscoveryService:
+    def __init__(self, connect, new_lead, store_lead, event):
+        self.connect, self.new_lead, self.store_lead, self.event = connect, new_lead, store_lead, event
+        self.worker = None
+
+    def init(self):
+        with self.connect() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS discovery_jobs (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
+            if not cloud_mode():
+                for row in db.execute('SELECT id,data FROM discovery_jobs'):
+                    job = json.loads(row['data'])
+                    if job['status'] in ('queued','running'):
+                        job.update(status='interrupted', phase='Servidor reiniciado; retome para continuar os resultados salvos', ended_at=timestamp())
+                        self.save(db, job)
+
+    def save(self, db, job):
+        db.execute('INSERT OR REPLACE INTO discovery_jobs VALUES (?,?)', (job['id'],json.dumps(job,ensure_ascii=False)))
+
+    def jobs(self):
+        with self.connect() as db:
+            jobs=[json.loads(r['data']) for r in db.execute('SELECT data FROM discovery_jobs ORDER BY rowid DESC LIMIT 12')]
+            for job in jobs:self.filter_results(db,job)
+            return jobs
+
+    def read(self, job_id):
+        with self.connect() as db:
+            row = db.execute('SELECT data FROM discovery_jobs WHERE id=?',(job_id,)).fetchone()
+            if not row:
+                raise ValueError('Pesquisa não encontrada.')
+            job=json.loads(row['data'])
+            self.filter_results(db,job)
+            return job
+
+    def matching_lead(self, db, job, candidate):
+        if job.get('lead_id'):
+            row=db.execute('SELECT data FROM leads WHERE id=?',(job['lead_id'],)).fetchone()
+            return json.loads(row['data']) if row else None
+        # ponytail: local database scan; add indexed identity columns if the lead list becomes large.
+        for row in db.execute('SELECT data FROM leads'):
+            lead=json.loads(row['data'])
+            if not lead['demo'] and normalize(lead['name'])==normalize(candidate['name']) and normalize(lead['city'])==normalize(job.get('city','')):
+                return lead
+
+    def filter_results(self, db, job):
+        for candidate in job['results']:
+            lead=self.matching_lead(db,job,candidate)
+            candidate['site_filter']=website_filter(candidate, bool(lead and lead['website_state']=='exists'))
+        job['eligible_count']=sum(r['site_filter']['eligible'] for r in job['results'])
+        job['excluded_count']=len(job['results'])-job['eligible_count']
+
+    def start(self, data):
+        if not service_status()['available']:
+            raise ValueError('Instale as dependências da busca e reinicie com o ambiente .venv.')
+        city, segment = str(data.get('city','')).strip()[:100], str(data.get('segment','')).strip()[:100]
+        if not city or not segment:
+            raise ValueError('Informe cidade e segmento.')
+        limit = int(data.get('limit',6))
+        if not 1 <= limit <= MAX_LEADS:
+            raise ValueError(f'Pesquise entre 1 e {MAX_LEADS} negócios por lote.')
+        page_limit, search_pages, max_queries = (int(data.get(k,v)) for k,v in [('page_limit',12),('search_pages',2),('max_queries',500)])
+        if not 1 <= page_limit <= 16 or not 1 <= search_pages <= 3 or not 10 <= max_queries <= 500:
+            raise ValueError('Use 1–16 páginas por negócio, 1–3 páginas de busca e 10–500 consultas por lote.')
+        neighborhoods = list(dict.fromkeys(n.strip()[:100] for n in re.split(r'[,\n]',str(data.get('neighborhoods',''))) if n.strip()))
+        if len(neighborhoods)>8:
+            raise ValueError('Informe até 8 bairros por lote.')
+        sources = data.get('sources',list(SOURCE_NAMES))
+        if not isinstance(sources,list) or any(not isinstance(s,str) or s not in SOURCE_NAMES for s in sources):
+            raise ValueError('Escolha fontes válidas.')
+        sources=list(dict.fromkeys(sources+['web']))  # Always check for an existing site before qualifying a lead.
+        with RUN_LOCK:
+            self.check_queue()
+            job = {'id':secrets.token_hex(8),'status':'queued','progress':0,'phase':'Preparando pesquisa',
+                   'city':city,'segment':segment,'neighborhood':str(data.get('neighborhood','')).strip()[:100],
+                   'sources':sources,'limit':limit,'auto_import':bool(data.get('auto_import',True)),
+                   'lead_id':str(data.get('lead_id','')),'created_at':timestamp(),'ended_at':None,
+                   'results':[],'warnings':[],'queries':0,'added':0,'updated':0,'source_counts':{s:0 for s in SOURCE_NAMES}}
+            job.update(page_limit=page_limit, search_pages=search_pages, max_queries=max_queries,
+                       neighborhoods=neighborhoods, retries=0, pages_read=0,queued_at=job['created_at'])
+            with self.connect() as db:
+                if job['lead_id']:
+                    row=db.execute('SELECT data FROM leads WHERE id=?',(job['lead_id'],)).fetchone()
+                    if not row:
+                        raise ValueError('Oportunidade não encontrada.')
+                    lead=json.loads(row['data'])
+                    if lead['archived'] or lead['demo']:
+                        raise ValueError('Pesquise uma oportunidade real e ativa.')
+                    job['seed_name']=lead['name']
+                self.save(db,job)
+                self.event(db,None,f"Busca iniciada: {segment} em {city}")
+            RUNNING[job['id']]=threading.Event()
+            self.ensure_worker()
+            return job
+
+    def check_queue(self):
+        with self.connect() as db:
+            count=sum(json.loads(r['data'])['status'] in ('queued','running') for r in db.execute('SELECT data FROM discovery_jobs'))
+        if count>=MAX_PENDING:
+            raise ValueError(f'A fila aceita até {MAX_PENDING} pesquisas. Aguarde ou cancele uma delas.')
+
+    def ensure_worker(self):
+        if cloud_mode():
+            return
+        # ponytail: one FIFO worker for this local app; separate workers only if throughput requires it.
+        if self.worker is None:
+            self.worker=threading.Thread(target=self.drain,daemon=True)
+            self.worker.start()
+
+    @staticmethod
+    def _lease_expired(job, current):
+        try:
+            return not job.get('lease_until') or datetime.fromisoformat(job['lease_until']) <= current
+        except (TypeError, ValueError):
+            return True
+
+    def run_cloud_once(self, max_seconds=150):
+        """Atomically claim one queued/expired job and run a bounded resumable slice."""
+        if isinstance(max_seconds, bool) or not isinstance(max_seconds, (int, float)) or not 1 <= max_seconds <= 150:
+            raise ValueError('A fatia de pesquisa deve durar de 1 a 150 segundos.')
+        current = datetime.now(timezone.utc)
+        owner = secrets.token_hex(16)
+        claimed = None
+        with self.connect() as db:
+            rows = list(db.execute('SELECT id,data FROM discovery_jobs'))
+            candidates = []
+            for row in rows:
+                job = json.loads(row['data'])
+                eligible = job.get('status') == 'queued' or (
+                    job.get('status') == 'running' and self._lease_expired(job, current))
+                if eligible:
+                    candidates.append((job.get('queued_at') or job.get('created_at') or '', job, row['data']))
+            for _, job, old_data in sorted(candidates, key=lambda item: (item[0], item[1].get('id', ''))):
+                job.update(status='running', phase='Continuando pesquisa', ended_at=None,
+                           lease_owner=owner,
+                           lease_until=(current + timedelta(seconds=DISCOVERY_LEASE_SECONDS)).isoformat())
+                changed = db.execute('UPDATE discovery_jobs SET data=? WHERE id=? AND data=?',
+                                     (json.dumps(job, ensure_ascii=False), job['id'], old_data)).rowcount
+                if changed:
+                    claimed = job
+                    break
+        if not claimed:
+            return {'ok': True, 'claimed': False}
+        stop = CloudStop(self, claimed['id'], owner, float(max_seconds))
+        RUNNING[claimed['id']] = stop
+        try:
+            self.run(claimed, stop)
+            saved = self.read(claimed['id'])
+            return {'ok': saved['status'] in ('completed', 'empty', 'queued'),
+                    'claimed': True, 'job_id': claimed['id'], 'status': saved['status']}
+        finally:
+            RUNNING.pop(claimed['id'], None)
+
+    def drain(self):
+        while True:
+            with RUN_LOCK:
+                with self.connect() as db:
+                    jobs=[json.loads(r['data']) for r in db.execute('SELECT data FROM discovery_jobs')]
+                pending=sorted((j for j in jobs if j['status']=='queued'),key=lambda j:(j.get('queued_at',j['created_at']),j['id']))
+                if not pending:
+                    self.worker=None
+                    return
+                job=pending[0]
+                stop=RUNNING.setdefault(job['id'],threading.Event())
+            self.run(job,stop)
+
+    def resume(self, job_id):
+        with RUN_LOCK:
+            if not service_status()['available']:
+                raise ValueError('Busca indisponível. Inicie pelo ambiente .venv.')
+            job=self.read(job_id)
+            if job['status'] not in ('cancelled','interrupted','failed'):
+                raise ValueError('Retome apenas pesquisas canceladas, interrompidas ou com falha.')
+            if job_id in RUNNING and not RUNNING[job_id].is_set():
+                raise ValueError('Aguarde a consulta em andamento terminar antes de retomar.')
+            self.check_queue()
+            job.update(status='queued',phase='Na fila para retomar os resultados salvos',ended_at=None,
+                       query_ceiling=job.get('queries',0)+job.get('max_queries',200),queued_at=timestamp())
+            with self.connect() as db:self.save(db,job)
+            # A cancelled in-flight request finishes before the worker creates the resumed stop flag.
+            if job_id not in RUNNING:RUNNING[job_id]=threading.Event()
+            self.ensure_worker()
+            return job
+
+    def cancel(self, job_id):
+        with RUN_LOCK:
+            if job_id in RUNNING:
+                RUNNING[job_id].set()
+            job=self.read(job_id)
+            if job['status'] in ('queued','running'):
+                if job['status']=='queued':RUNNING.pop(job_id,None)
+                job.update(status='cancelled',phase='Pesquisa cancelada',ended_at=timestamp())
+                with self.connect() as db:
+                    self.save(db,job)
+            return job
+
+    def progress(self, job, stop, **changes):
+        with RUN_LOCK:
+            if isinstance(stop, CloudStop):
+                with self.connect() as db:
+                    row = db.execute('SELECT data FROM discovery_jobs WHERE id=?', (job['id'],)).fetchone()
+                    if not row:
+                        return False
+                    saved = json.loads(row['data'])
+                    if saved.get('status') != 'running' or saved.get('lease_owner') != stop.owner:
+                        return False
+                    job.update(changes)
+                    if job.get('status') != 'running':
+                        job.pop('lease_owner', None)
+                        job.pop('lease_until', None)
+                    serialized = json.dumps(job, ensure_ascii=False)
+                    changed = db.execute('UPDATE discovery_jobs SET data=? WHERE id=? AND data=?',
+                                         (serialized, job['id'], row['data'])).rowcount
+                    return changed == 1
+            if stop.is_set():
+                return False
+            job.update(changes)
+            with self.connect() as db:
+                self.save(db,job)
+            return True
+
+    def query(self, query, source, job, page=1):
+        for attempt in range(2):
+            with RUN_LOCK:
+                stop=RUNNING.get(job['id']) or threading.Event()
+                if stop.is_set():return [],None
+                if job['queries']>=job.get('query_ceiling',job.get('max_queries',200)):
+                    return [],'Orçamento de consultas atingido; resultados parciais preservados.'
+                job['queries']+=1
+                if attempt:job['retries']=job.get('retries',0)+1
+            if stop.wait(RETRY_DELAY if attempt else QUERY_INTERVAL):return [],None
+            try:
+                results=search(query,min(30,max(8,job['limit'])),page)
+                if source != 'web':results=[r for r in results if r['source']==source]
+                if isinstance(stop, CloudStop):
+                    self.progress(job, stop)
+                return results, None
+            except Exception as exc:
+                if isinstance(exc, CloudDeadlineExceeded):
+                    raise
+                failure=search_failure(exc)
+        label=SOURCE_NAMES[source]+(' (busca pública)' if source!='web' else '')
+        return [], f'{label}: {failure} após duas tentativas. Resultado parcial; a ausência de site não foi confirmada por esta consulta.'
+
+    def run(self, job, stop):
+        try:
+            job['sources']=list(dict.fromkeys(job['sources']+['web']))
+            if not self.progress(job,stop,status='running',phase='Buscando negócios nas fontes selecionadas',progress=5):
+                return
+            segment = {'barbearias':'barbearia','pet shops':'pet shop'}.get(job['segment'].casefold(),job['segment'])
+            base=' '.join(v for v in (segment,job['city'],job['neighborhood']) if v)
+            queries = {'web':base,'instagram':f'{base} site:instagram.com','facebook':f'{base} site:facebook.com','maps':f'{base} site:google.com/maps'}
+            initial=list(job.get('seed_results', [])) if isinstance(stop, CloudStop) else []
+            places=[]
+            if not job.get('candidates') and 'maps' in job['sources'] and os.environ.get('GOOGLE_MAPS_API_KEY'):
+                try:
+                    places=maps_places(base,job['limit'])
+                    LIVE_MAPS[job['id']]={'at':timestamp(),'places':places}
+                    job['queries']+=1
+                    # These transient names seed independent searches; Places content is not stored.
+                    initial.extend({'title':p.get('displayName',{}).get('text',''),
+                                    'snippet':p.get('formattedAddress',''),
+                                    'url':p.get('googleMapsUri',''),'source':'maps','at':timestamp()} for p in places)
+                except Exception as exc:
+                    job['warnings'].append(str(exc)[:180])
+            if job.get('candidates'):
+                candidates=job['candidates']
+            elif job['lead_id']:
+                candidates=[{'name':job['seed_name'],'sources':[]}]
+            else:
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    regions=job.get('neighborhoods',[]) or ['']
+                    specs=[(source,region,suffix,page,queries[source]+(' '+region if region else '')+suffix)
+                           for region in regions for source in job['sources'] for page in range(1,job.get('search_pages',1)+1)
+                           for suffix in (['',' contato',' agendamento site:booksy.com'] if source=='web' else [''])]
+                    checks=job.setdefault('seed_checks',[]) if isinstance(stop,CloudStop) else []
+                    completed={(c.get('source'),c.get('region'),c.get('suffix'),c.get('page')) for c in checks}
+                    futures=[(source,region,suffix,page,query,pool.submit(self.query,query,source,job,page))
+                             for source,region,suffix,page,query in specs
+                             if (source,region,suffix,page) not in completed]
+                    for source,region,suffix,page,query,future in futures:
+                        rows,warning=future.result()
+                        job['source_counts'][source]+=len(rows)
+                        if warning and warning not in job['warnings']: job['warnings'].append(warning)
+                        initial.extend(rows)
+                        if isinstance(stop,CloudStop):
+                            checks.append({'source':source,'region':region,'suffix':suffix,'page':page,
+                                           'warning':warning or '', 'count':len(rows)})
+                            place_urls={p.get('googleMapsUri','') for p in places}
+                            job['seed_results']=[r for r in initial if r.get('url') not in place_urls]
+                            self.progress(job,stop)
+                # Names discovered on Maps must be corroborated outside Maps before registration.
+                map_seeds=[r for r in initial if r['source']=='maps'][:job['limit']]
+                for seed in map_seeds:
+                    if stop.is_set(): return
+                    seed_name=candidate_name(seed,job['city'])
+                    if not seed_name: continue
+                    rows,warning=self.query(f'"{seed_name}" {job["city"]}', 'web',job)
+                    if warning: job['warnings'].append(warning)
+                    initial.extend(r for r in rows if r['source']!='maps' and result_matches(seed_name,r,job['city']))
+                candidates=[]
+                groups={}
+                for result in initial:
+                    if result['source']=='maps' or not profile_result(result):
+                        continue
+                    if normalize(job['city']) not in normalize(result['title']+' '+result['snippet']+' '+result['url']):
+                        continue
+                    name=candidate_name(result,job['city'])
+                    if not name: continue
+                    key=normalize(name)
+                    if key not in groups:
+                        groups[key]={'name':name,'sources':[]}
+                    groups[key]['sources'].append(result)
+                candidates=sorted(groups.values(),key=lambda c:(any(s['source'] in ('instagram','facebook') for s in c['sources']),len({s['source'] for s in c['sources']})),reverse=True)[:job['limit']]
+            # Persist seeds separately; completed candidates are never reprocessed during a resume.
+            job['candidates']=[{'name':c['name'],'sources':c['sources']} for c in candidates]
+            if not self.progress(job,stop):return
+            if not candidates:
+                job['warnings'].append('Nenhum negócio com identidade e cidade compatíveis foi encontrado. Tente um bairro ou outra consulta.')
+            for index,seed_candidate in enumerate(candidates):
+                if any(normalize(r['name'])==normalize(seed_candidate['name']) for r in job['results']):continue
+                active=job.get('active_candidate') if isinstance(stop,CloudStop) else None
+                if active and normalize(active.get('name',''))==normalize(seed_candidate['name']):
+                    candidate=active
+                else:
+                    candidate=dict(seed_candidate)
+                    candidate['site_checks']=[]
+                if isinstance(stop,CloudStop):
+                    job['active_candidate']=candidate
+                    self.progress(job,stop)
+                if not self.progress(job,stop,phase=f"Pesquisando {candidate['name']}",progress=15+int(75*index/max(1,len(candidates)))):
+                    return
+                name=candidate['name']
+                detail_queries={'instagram':f'"{name}" {job["city"]} site:instagram.com',
+                                'facebook':f'"{name}" {job["city"]} site:facebook.com',
+                                'maps':f'"{name}" {job["city"]} site:google.com/maps'}
+                scope=f'"{name}" "{job["city"]}"'
+                web_queries=[('site',scope+' site oficial'),('site',scope),
+                             ('contacts',scope+' telefone endereço contato'),
+                             ('services',scope+' serviços preços'),('hours',scope+' horários agendamento')]
+                pages=job.get('search_pages',2)
+                if not candidate.get('_details_done'):
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        specs=[(source,'profile',detail_queries[source],page,source)
+                               for source in job['sources'] if source!='web' for page in range(1,pages+1)]
+                        specs.extend(('web',purpose,query,page,'web') for purpose,query in web_queries
+                                     for page in range(1,(pages if purpose=='site' else 1)+1))
+                        done={(c.get('purpose'),c.get('query'),c.get('page')) for c in candidate.get('site_checks',[])}
+                        futures=[(source,purpose,query,page,kind,pool.submit(self.query,query,kind,job,page))
+                                 for source,purpose,query,page,kind in specs
+                                 if (purpose,query,page) not in done]
+                        for source,purpose,query,page,kind,future in futures:
+                            rows,warning=future.result()
+                            candidate['site_checks'].append({'purpose':purpose,'query':query,'page':page,
+                                                            'status':'unavailable' if warning else 'completed','results':len(rows),'warning':warning or ''})
+                            job['source_counts'][source]+=len(rows)
+                            if warning and warning not in job['warnings']: job['warnings'].append(warning)
+                            candidate['sources'].extend(r for r in rows if profile_result(r) and result_matches(name,r,job['city']))
+                            if isinstance(stop,CloudStop):
+                                job['active_candidate']=candidate
+                                self.progress(job,stop)
+                    candidate['_details_done']=True
+                    if isinstance(stop,CloudStop):self.progress(job,stop,active_candidate=candidate)
+                sources={s['url']:s for s in candidate['sources']}
+                # Keep possible sites ahead of social references so the source cap cannot hide a site.
+                ordered=sorted(sources.values(),key=lambda s:not (s['source']=='web' and not on_domain(domain(s['url']),SOCIAL+DIRECTORIES)))
+                candidate['sources']=ordered[:32]
+                # Maps excerpts are deliberately discarded; only reference URLs are retained.
+                for source in candidate['sources']:
+                    if source['source']=='maps':
+                        source['title'],source['snippet']='Referência no Google Maps',''
+                candidate['facts']=suggested_facts(name,candidate['sources'],job['city'])
+                # Resolve indexed contact hints with the business name/city; never merge by phone alone.
+                hints={field:next((f['value'] for f in candidate['facts'] if f['field']==field),'') for field in ('phone','address')}
+                for field,value in hints.items():
+                    if not value or stop.is_set():continue
+                    query=scope+' "'+(fact_key(field,value) if field=='phone' else value[:100]).replace('"','')+'"'
+                    if any(c.get('purpose')=='crosscheck' and c.get('query')==query for c in candidate['site_checks']):continue
+                    rows,warning=self.query(query,'web',job)
+                    candidate['site_checks'].append({'purpose':'crosscheck','query':query,'page':1,'status':'unavailable' if warning else 'completed','results':len(rows),'warning':warning or ''})
+                    job['source_counts']['web']+=len(rows)
+                    if warning and warning not in job['warnings']:job['warnings'].append(warning)
+                    for row in rows:
+                        if row['url'] not in sources and profile_result(row) and result_matches(name,row,job['city']):
+                            sources[row['url']]=row
+                            if len(candidate['sources'])<40:candidate['sources'].append(row)
+                    if isinstance(stop,CloudStop):self.progress(job,stop,active_candidate=candidate)
+                for source in candidate['sources']:
+                    if source['source']=='maps':source['title'],source['snippet']='Referência no Google Maps',''
+                candidate['facts']=suggested_facts(name,candidate['sources'],job['city'])
+                websites=[s for s in sources.values() if s['source']=='web' and not on_domain(domain(s['url']),SOCIAL+DIRECTORIES) and result_matches(name,s,job['city'])]
+                candidate['website_candidates']=[s['url'] for s in websites[:3]]
+                if not self.progress(job,stop,phase=f"Lendo páginas públicas de {name}"):return
+                enrich_public(candidate,job['city'],job.get('page_limit',12),stop,
+                              checkpoint=(lambda: self.progress(job,stop,active_candidate=candidate)) if isinstance(stop,CloudStop) else None)
+                candidate['website_candidates']=candidate['website_candidates'][:8]
+                site_checks=[c for c in candidate['site_checks'] if c['purpose']=='site']
+                candidate['website_check_complete']=len(site_checks)>=2*pages and all(c['status']=='completed' for c in site_checks) and any(s['source']!='maps' for s in candidate['sources'])
+                candidate['coverage']=research_coverage(candidate)
+                candidate['website_assessment']='possible_site' if candidate['website_candidates'] else 'social_only' if any(s['source'] in ('instagram','facebook') for s in candidate['sources']) else 'not_found'
+                candidate['assessment_label']={'possible_site':'Possível site próprio: conferir vínculo','social_only':'Perfis sociais encontrados; nenhum site identificado','not_found':'Nenhum site identificado nas consultas'}[candidate['website_assessment']]
+                candidate['maps_url']='https://www.google.com/maps/search/?'+urlencode({'api':1,'query':f'{name} {job["city"]}'})
+                for place in places:
+                    reference={'title':place.get('displayName',{}).get('text',''),'snippet':place.get('formattedAddress',''),
+                               'url':place.get('googleMapsUri',''),'source':'maps'}
+                    if result_matches(name,reference,job['city']):
+                        candidate['place_id']=place.get('id','')
+                        candidate['maps_url']='https://www.google.com/maps/search/?'+urlencode({'api':1,'query':name,'query_place_id':candidate['place_id']})
+                        break
+                candidate['score']=min(95,25+15*len({s['source'] for s in candidate['sources'] if s['source']!='maps'})+10*bool(candidate['facts'])+(20 if not websites else 0))
+                candidate['score_reason']='Prioridade por presença digital e quantidade de fontes; não estima capacidade de pagamento.'
+                candidate['identity_status']='A identidade e a unidade precisam ser conferidas.'
+                with RUN_LOCK:
+                    if stop.is_set():return
+                    with self.connect() as db:
+                        lead=self.matching_lead(db,job,candidate)
+                        candidate['site_filter']=website_filter(candidate,bool(lead and lead['website_state']=='exists'))
+                    if job['auto_import'] and candidate['site_filter']['eligible']:
+                        self.import_candidate(job,candidate,stop,checkpoint=True)
+                    for key in ('_details_done','_page_queue_initialized','_page_queue','_visited_pages'):
+                        candidate.pop(key,None)
+                    job['results'].append(candidate)
+                    job['pages_read']=sum(r.get('pages_read',0) for r in job['results'])
+                    job.pop('active_candidate',None)
+                    self.progress(job,stop)
+            status='completed' if candidates else 'empty'
+            if self.progress(job,stop,status=status,progress=100,phase=f"Pesquisa concluída: {len(job['results'])} negócios",ended_at=timestamp()):
+                with self.connect() as db:
+                    self.event(db,None,f"Busca concluída: {len(job['results'])} negócios, {job['added']} novos cadastros")
+        except CloudDeadlineExceeded:
+            warning = 'Limite desta execução atingido; progresso parcial salvo para continuar na próxima execução.'
+            warnings = job.get('warnings', [])
+            if warning not in warnings:
+                warnings = warnings + [warning]
+            self.progress(job, stop, status='queued', phase='Pesquisa pausada para continuar',
+                          ended_at=None, warnings=warnings)
+        except Exception as exc:
+            self.progress(job,stop,status='failed',phase='Não foi possível concluir a pesquisa',ended_at=timestamp(),warnings=job['warnings']+[f'Falha de pesquisa: {type(exc).__name__}. Tente novamente.'])
+        finally:
+            stop.set()
+            with RUN_LOCK:
+                RUNNING.pop(job['id'],None)
+                # Places responses never survive this job or enter persisted records.
+                LIVE_MAPS.pop(job['id'],None)
+
+    def import_candidate(self, job, candidate, stop=None, checkpoint=False):
+        if stop and stop.is_set(): return
+        with self.connect() as db:
+            lead=self.matching_lead(db,job,candidate)
+            candidate['site_filter']=website_filter(candidate,bool(lead and lead['website_state']=='exists'))
+            if not candidate['site_filter']['eligible']:
+                raise ValueError('Fora do filtro de comércios sem site: '+candidate['site_filter']['reason'])
+            if lead and lead['archived']:
+                candidate['import_note']='Já existe um cadastro arquivado; nenhuma alteração feita.'
+                return
+            if not lead:
+                lead=self.new_lead(db,{'name':candidate['name'],'city':job['city'],'segment':job['segment'],'notes':'Encontrado por pesquisa automática. Conferir identidade, unidade e fontes.'})
+                job['added']+=1
+            else:
+                job['updated']+=1
+            lead['research_sources']=candidate['sources'][:40]
+            lead['facts']=[f for f in lead['facts'] if f['verified'] or f.get('origin')!='automatic_search']
+            existing={(f['field'],normalize(f['value']),f['source']) for f in lead['facts']}
+            for fact in candidate['facts']:
+                key=(fact['field'],normalize(fact['value']),fact['source'])
+                if key not in existing:
+                    lead['facts'].append({**fact,'id':secrets.token_hex(6),'at':timestamp(),'verified':False,'origin':'automatic_search'})
+                    existing.add(key)
+            # Automatic findings never overwrite a manual assessment, consent or approval.
+            lead['discovery']={'job_id':job['id'],'at':timestamp(),'assessment':candidate['website_assessment'],
+                               'label':candidate['assessment_label'],'website_candidates':candidate['website_candidates'],
+                               'maps_url':candidate['maps_url'],'place_id':candidate.get('place_id',''),
+                               'score':candidate['score'],'identity_status':candidate.get('identity_status','Identidade e unidade a conferir.')}
+            for key in ('details','evidence','page_notes','pages_read','coverage','site_checks'):
+                if key in candidate:lead['discovery'][key]=candidate[key]
+            self.store_lead(db,lead)
+            candidate['lead_id']=lead['id']
+            self.event(db,lead['id'],f"{lead['name']}: pesquisa automática registrada; conferir sugestões")
+            if checkpoint:
+                # Save the completed result in the same transaction as its lead, including on server failure.
+                results=job['results']+[candidate]
+                self.save(db,{**job,'results':results,'pages_read':sum(r.get('pages_read',0) for r in results)})
+
+    def import_result(self, job_id, index):
+        job=self.read(job_id)
+        if job['status'] not in ('completed','empty'):
+            raise ValueError('Aguarde a conclusão da pesquisa para importar.')
+        index=int(index)
+        if index<0 or index>=len(job['results']):
+            raise ValueError('Resultado não encontrado.')
+        candidate=job['results'][index]
+        self.import_candidate(job,candidate)
+        with self.connect() as db:
+            self.save(db,job)
+        return candidate

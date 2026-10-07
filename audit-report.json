@@ -1,0 +1,59 @@
+{
+  "mode": "isolated-test-database",
+  "checks": [
+    "desktop empty dashboard: no horizontal overflow",
+    "Fictional examples are explicitly labeled",
+    "Keyboard opens details; secondary steps collapsed; fictional contact stays blocked",
+    "Incomplete research and missing permission block actions",
+    "desktop generated preview: no horizontal overflow",
+    "mobile generated preview: no horizontal overflow",
+    "Generated preview uses confirmed facts, works on mobile, and has noindex",
+    "Permission unlocks a draft only; clipboard action works",
+    "Approved version exports a ZIP; proposal remains unpaid draft",
+    "desktop details dialog: no horizontal overflow",
+    "desktop leads: no horizontal overflow",
+    "desktop previews: no horizontal overflow",
+    "desktop sales: no horizontal overflow",
+    "desktop settings: no horizontal overflow",
+    "Settings persist while existing quotes retain original values",
+    "CSV deduplication, live search, archive and restore work",
+    "1440px overview: no horizontal overflow",
+    "1440px discover: no horizontal overflow",
+    "1440px leads: no horizontal overflow",
+    "1440px previews: no horizontal overflow",
+    "1440px sales: no horizontal overflow",
+    "1440px settings: no horizontal overflow",
+    "390px overview: no horizontal overflow",
+    "390px discover: no horizontal overflow",
+    "390px leads: no horizontal overflow",
+    "390px previews: no horizontal overflow",
+    "390px sales: no horizontal overflow",
+    "390px settings: no horizontal overflow",
+    "mobile detail dialog: no horizontal overflow",
+    "Cross-origin writes and access to local database files are blocked",
+    "Data survives page reload"
+  ],
+  "screenshots": [
+    "dashboard-vazio-desktop.png",
+    "dashboard-exemplos-desktop.png",
+    "site-desktop.png",
+    "site-mobile.png",
+    "detalhes-desktop.png",
+    "configuracoes-mobile.png",
+    "dashboard-mobile.png",
+    "detalhes-mobile.png"
+  ],
+  "errors": [],
+  "viewports": [
+    {
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "width": 390,
+      "height": 844
+    }
+  ],
+  "url": "http://127.0.0.1:56641",
+  "passed": true
+}

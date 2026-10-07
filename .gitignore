@@ -1,0 +1,52 @@
+# Environment secrets. Keep only the empty template in version control.
+.env
+.env.*
+!.env.example
+
+# Local credentials and private keys.
+/credentials/
+/secrets/
+credentials.json
+credentials.yaml
+credentials.yml
+credentials.toml
+credentials.*
+credential.*
+service-account*.json
+client_secret*.json
+token.json
+oauth-token.json
+oauth_credentials.json
+*-credentials.json
+*_credentials.json
+*.pem
+*.p12
+*.pfx
+*.key
+
+# Local databases and backups.
+/data/
+/backups/
+*.db
+*.sqlite
+*.sqlite3
+*-journal
+*-wal
+*-shm
+
+# Runtime and test artifacts.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+tests/__pycache__/
+test-output/
+.venv/
+venv/
+node_modules/
+.vercel/
+
+# Generated distribution archives.
+*.zip

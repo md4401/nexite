@@ -1,0 +1,82 @@
+# Operação da Nexite
+
+## Configuração local
+
+O `.env` é opcional e fica ao lado de `server.py`. O carregador lê apenas linhas `CHAVE=VALOR`, comentários que começam com `#` e valores entre aspas correspondentes. Ele não executa comandos nem expande `$VAR`. Valores já definidos no ambiente do processo têm prioridade. Mantenha `.env` privado; o Git ignora esse arquivo.
+
+No PowerShell:
+
+```powershell
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
+notepad .env
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe server.py
+```
+
+Para iniciar do zero, crie o ambiente antes da instalação:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Abra `http://127.0.0.1:8788`. O modo local aceita o painel sem senha porque o servidor escuta apenas em loopback. Não encaminhe essa porta diretamente à internet.
+
+## Segredos e requisitos para acesso remoto
+
+Preencha somente credenciais de serviços que foram configurados pelo responsável. Para iniciar em uma interface não local, são obrigatórios:
+
+- `VITRINE_OPERATOR_PASSWORD`, com pelo menos 16 caracteres;
+- `VITRINE_SESSION_SECRET`, com pelo menos 32 caracteres;
+- `VITRINE_PUBLIC_BASE`, uma origem HTTPS como `https://vitrine.exemplo`, sem caminho.
+
+O operador administra suas contas, credenciais, permissões, oferta e orçamento. Não compartilhe `.env`, tokens, senhas ou segredos em chamados e registros.
+
+Uma instalação remota deve ficar atrás de um proxy reverso com TLS. Mantenha a porta do servidor acessível somente ao proxy e preserve o cabeçalho `Host` público encaminhado. Configure `VITRINE_PUBLIC_BASE` com a mesma origem HTTPS pública. Exemplo de inicialização do processo em uma máquina cuja rede e firewall já permitem acesso apenas pelo proxy:
+
+```powershell
+.\.venv\Scripts\python.exe server.py --host 0.0.0.0 --port 8788
+```
+
+O HTTPS termina no proxy; a aplicação não configura certificados, DNS, firewall nem autenticação do proxy. O operador da instalação é responsável por manter esses controles e o processo da aplicação ativos.
+
+O painel usa HTTP Basic com usuário `admin` e a senha em `VITRINE_OPERATOR_PASSWORD`. Configure a autenticação adicional do proxy e controles de acesso da rede conforme a operação exigir.
+
+## Formulário, WhatsApp e pagamento
+
+O fluxo disponível começa em `/comece`. O responsável informa os dados e autoriza contato. A declaração não confirma a identidade: o portal privado só deve confirmar o telefone quando o cliente iniciar a conversa no WhatsApp com a mensagem que contém o token. O webhook `/webhooks/whatsapp` confere a assinatura e o número configurado antes de validar o cadastro e registrar a autorização.
+
+Com a oferta aprovada, automação habilitada e condições de operação real configuradas, o cliente abre o portal, confere a demonstração e aprova aquela versão. A aprovação cria uma tarefa de checkout. O retorno do checkout não confirma pagamento; `/webhooks/mercadopago` verifica a assinatura e a aplicação consulta o pagamento ao provedor antes de registrar a confirmação. A tarefa de entrega só publica a versão aprovada após essa confirmação. Configure as URLs públicas completas dos dois webhooks no serviço correspondente e proteja os respectivos segredos no ambiente do servidor.
+
+Antes da criação de um pedido, o cliente pode corrigir endereço, serviços e horário no portal até duas vezes. Cada correção gera uma nova versão e invalida a aprovação anterior. Depois que existe um pedido, uma correção é registrada como exceção para análise humana e não altera automaticamente o pedido.
+
+## Pesquisa programada e backup diário
+
+No `.env`, `VITRINE_WHATSAPP_NUMBER` é o número público que recebe a mensagem iniciada pelo cliente, com país e DDD, somente dígitos. `WHATSAPP_PHONE_NUMBER_ID` é o identificador da Meta e não substitui esse número. O token `WHATSAPP_VERIFY_TOKEN` é um segredo escolhido para a verificação do webhook; ele não é o access token da API.
+
+O passo a passo das decisões e contas do responsável está em `GUIA-ATIVACAO.md`. Preserve o `.env` existente para manter a chave do Maps já configurada.
+
+A pesquisa programada começa desativada. Em **Configurações**, habilite a automação global e depois a opção de pesquisar novos negócios automaticamente. O intervalo pode ser de 6 a 168 horas (24 horas por padrão), com limite de 1 a 20 negócios por pesquisa (5 por padrão). A cidade e o segmento usados são os configurados no painel. Uma pesquisa nova não começa enquanto outra estiver na fila ou em execução.
+
+Com o servidor e a rotina de operações ativos, o sistema tenta criar uma cópia diária do SQLite em `data/backups/` (ao lado do banco configurado), sem substituir a cópia do mesmo dia. Essa cópia fica na mesma máquina; ela não substitui backups externos, controle de acesso ou teste de restauração, que continuam sob responsabilidade do operador.
+
+Para operação real, além dos três requisitos remotos, o responsável precisa configurar as credenciais necessárias ao canal e ao provedor de pagamento, `VITRINE_MP_COLLECTOR_ID`, a oferta e `VITRINE_LIVE=1`. Deixe `VITRINE_LIVE=0` durante configuração e validação. Os segredos no `.env.example` estão vazios; não há versão de API presumida.
+
+O sistema ainda não configura cobrança recorrente da mensalidade, templates de início de conversa, atendimento com LLM, revisões de conteúdo e escopo além das correções de dados descritas acima, domínio próprio, DNS ou publicação em hospedagem externa. A entrega atual disponibiliza o site pela rota `/site/<token>` deste servidor. Um proxy pode encaminhar essa rota, mas isso não equivale a provisionar hospedagem externa ou domínio do cliente. Essas etapas dependem de decisão, contas e trabalho do responsável antes de serem oferecidas como concluídas.
+
+## Cópia e restauração do banco
+
+O comando de cópia usa a API de backup do SQLite e valida a integridade do arquivo criado. O destino precisa ainda não existir. Guarde as cópias em local protegido e separado do computador quando a política de dados permitir.
+
+```powershell
+New-Item -ItemType Directory -Force backups | Out-Null
+.\.venv\Scripts\python.exe operations.py backup --source data\vitrine.sqlite3 --target backups\vitrine-2026-10-06.sqlite3
+```
+
+Para restaurar, pare o servidor primeiro. O destino também precisa ainda não existir; a ferramenta nunca substitui um arquivo existente. Confira a cópia antes de retomar a operação.
+
+```powershell
+.\.venv\Scripts\python.exe operations.py restore --source backups\vitrine-2026-10-06.sqlite3 --target data\vitrine-restaurada.sqlite3
+```
+
+Depois de conferir a restauração, mova o banco escolhido para o caminho de operação com o servidor parado. A ferramenta não renomeia o banco ativo nem decide qual cópia deve ser usada.
