@@ -22,5 +22,5 @@ A evolução funcional e as dependências estão em `STATUS-IMPLEMENTACAO.md` e 
 
 - 118 testes automatizados passaram; relatório local em `test-output/cloud-backend-tests.txt`. Incluem compatibilidade SQL e proteção do ponto de entrada serverless.
 - Reexecutadas 21 verificações de navegador: 14 da pesquisa e 7 do fluxo comercial, todas aprovadas, sem erros, em computador e celular.
-- Postgres real, build na Vercel e conexão com Supabase ainda não validados. Os testes de compatibilidade usam mocks; não substituem integração com o banco remoto.
+- Primeiro build na Vercel aprovado (READY); leitura de logs e URL protegida recusada pelo conector com HTTP 403. Postgres real e conexão com Supabase ainda não validados. Os testes de compatibilidade usam mocks; não substituem integração com o banco remoto.
 - Projeto Vercel criado e variáveis privadas de segurança instaladas. A tentativa com escopo explícito retornou HTTP 403; a configuração pelo acesso padrão ao mesmo projeto foi concluída. Banco remoto ainda pendente.
