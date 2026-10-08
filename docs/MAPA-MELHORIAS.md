@@ -343,7 +343,7 @@ Problemas que não estavam nas tabelas anteriores. Cada um foi observado em prod
 | O bloqueio por senhas erradas vale por instância do servidor, não para o serviço todo. | Contar as tentativas na tabela de limites já usada pelo formulário. | **Parcial.** |
 | A URL do banco agora existe em dois lugares (hospedagem e GitHub); trocar a senha exige atualizar os dois. | Registrar os dois locais no guia de operação e trocar em conjunto. | **Não documentado.** |
 | A cópia semanal contém telefones de quem preencheu o formulário e fica 30 dias como artefato do repositório. | Definir quem acessa o repositório e o prazo de retenção; exercitar a restauração num banco separado. | **Parcial.** A cópia existe; acesso, prazo e restauração não foram definidos. |
-| O endereço público é um domínio emprestado de outro projeto (`agendaiclinica.com`), visível ao cliente no formulário e nas prévias. | Registrar um domínio da Nexite antes do piloto e trocar endereço público, worker e alias. | **Não.** |
+| O endereço público `agendaiclinica.com` veio de outro projeto e aparece para o cliente no formulário e nas prévias. | Decisão do responsável em 8 de outubro de 2026: `agendaiclinica.com` é o domínio da operação. Nada a trocar em endereço público, worker ou alias. | **Sim, decidido.** O nome não remete a sites para barbearias; isso fica como escolha comercial, não como pendência técnica. |
 | O modelo padrão da leitura por modelo foi fixado em uma versão anterior à atual. | Conferir o modelo disponível na conta antes de ativar a chave; a variável `NEXITE_LLM_MODEL` escolhe outro. | **Parcial.** Configurável; não validado. |
 
 ### Cliente e site
@@ -371,7 +371,7 @@ Nenhum dos 27 pontos acima foi corrigido; estão apenas registrados. Ordem suger
 8. **Senha única, sem registro de quem confirmou cada dado.**
 9. **URL do banco em dois lugares** (Vercel e GitHub): trocar a senha exige atualizar os dois.
 10. **Cópia semanal com telefones de clientes e nunca restaurada em teste.**
-11. **Domínio emprestado visível ao cliente.**
+11. ~~Domínio emprestado visível ao cliente.~~ Decidido: `agendaiclinica.com` é o domínio da operação.
 12. **Sem aviso fora do painel para pedido do formulário.**
 13. **Serviços do cardápio confirmados um a um.**
 14. **Regra que proíbe links externos no site** impede botão de agendamento e mapa: decisão do responsável.
