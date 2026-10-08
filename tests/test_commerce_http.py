@@ -28,6 +28,7 @@ class CommerceHttpTests(unittest.TestCase):
         server.RATE_LIMITER = operations.RateLimiter()
         self.env = patch.dict(os.environ, {
             'VITRINE_OPERATOR_PASSWORD': 'local-test-password-123',
+            'VITRINE_OPERATOR_USERNAME': 'admin',
             'VITRINE_PUBLIC_BASE': '',
             'VITRINE_SESSION_SECRET': 'test-session-secret-for-http-tests-only',
             'META_APP_SECRET': 'test-meta-secret',
@@ -103,6 +104,14 @@ class CommerceHttpTests(unittest.TestCase):
         self.assertNotIn(b'Barbearia Estacao', refreshed_first_page)
         status, _, response = self.request('GET', '/cliente/' + 'A' * 40)
         self.assertEqual(status, 404)
+
+    def test_configured_operator_username_replaces_default(self):
+        with patch.dict(os.environ, {'VITRINE_OPERATOR_USERNAME': 'custom-operator'}):
+            self.assertEqual(self.request('GET', '/api/state', headers=self.admin_header())[0], 401)
+            value = base64.b64encode(b'custom-operator:local-test-password-123').decode()
+            self.assertEqual(self.request('GET', '/api/state', headers={'Authorization': 'Basic ' + value})[0], 200)
+            value = base64.b64encode('custom-operator:wrong-senha-ç'.encode()).decode()
+            self.assertEqual(self.request('GET', '/api/state', headers={'Authorization': 'Basic ' + value})[0], 401)
 
     def test_host_guard_private_auth_and_public_checkout_return(self):
         status, _, _ = self.request('GET', '/api/state', host='attacker.example')

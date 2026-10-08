@@ -2,7 +2,7 @@
 
 ## Instalação online atual
 
-A produção usa Vercel e Postgres no Neon. O domínio `agendaiclinica.com` está registrado na Hostinger, com DNS apontado à Vercel; `www.agendaiclinica.com` está configurado para redirecionar ao domínio raiz. A hospedagem continua na Vercel, sem migração para a Hostinger. O endereço canônico é `https://agendaiclinica.com`; o acesso HTTPS foi validado em computador e celular. Veja `NUVEM.md` para o estado e `GUIA-ATIVACAO.md` para as pendências de venda. O painel online exige usuário `admin` e a senha privada configurada na hospedagem. A cópia local dessa configuração está em `.env.vercel`, ignorado pelo Git; não distribua esse arquivo.
+A produção usa Vercel e Postgres no Neon. O domínio `agendaiclinica.com` está registrado na Hostinger, com DNS apontado à Vercel; `www.agendaiclinica.com` está configurado para redirecionar ao domínio raiz. A hospedagem continua na Vercel, sem migração para a Hostinger. O endereço canônico é `https://agendaiclinica.com`; o acesso HTTPS foi validado em computador e celular. Veja `NUVEM.md` para o estado e `GUIA-ATIVACAO.md` para as pendências de venda. O painel online exige o usuário definido em `VITRINE_OPERATOR_USERNAME` e a senha privada configurada na hospedagem. A cópia local dessa configuração está em `.env.vercel`, ignorado pelo Git; não distribua esse arquivo.
 
 A pesquisa online está habilitada com limite de cinco negócios a cada 24 horas. O workflow `.github/workflows/nexite-worker.yml` chama o worker a cada hora e também permite execução manual. O segredo `NEXITE_CRON_SECRET` do GitHub corresponde ao `CRON_SECRET` da Vercel; após uma rotação, atualize ambos. A chamada diária da Vercel é uma alternativa. Pesquisas longas salvam o progresso e continuam na próxima execução. As vendas reais permanecem desativadas.
 
@@ -48,7 +48,7 @@ Uma instalação remota deve ficar atrás de um proxy reverso com TLS. Mantenha 
 
 O HTTPS termina no proxy; a aplicação não configura certificados, DNS, firewall nem autenticação do proxy. O operador da instalação é responsável por manter esses controles e o processo da aplicação ativos.
 
-O painel usa HTTP Basic com usuário `admin` e a senha em `VITRINE_OPERATOR_PASSWORD`. Configure a autenticação adicional do proxy e controles de acesso da rede conforme a operação exigir.
+O painel usa HTTP Basic com o usuário em `VITRINE_OPERATOR_USERNAME` (padrão `admin`) e a senha em `VITRINE_OPERATOR_PASSWORD`. Configure a autenticação adicional do proxy e controles de acesso da rede conforme a operação exigir.
 
 ## Formulário, WhatsApp e pagamento
 

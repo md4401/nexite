@@ -253,13 +253,14 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith(('/cliente/', '/preview/', '/site/', '/webhooks/', '/public/')) or path in ('/comece', '/checkout/return'):
             return True
         password = os.environ.get('VITRINE_OPERATOR_PASSWORD', '')
+        username = os.environ.get('VITRINE_OPERATOR_USERNAME', '').strip() or 'admin'
         if not password:
             return True  # Listener remains loopback unless production preconditions pass.
         try:
             value = self.headers.get('Authorization', '')
             decoded = base64.b64decode(value.removeprefix('Basic '), validate=True).decode()
             user, supplied = decoded.split(':', 1)
-            return value.startswith('Basic ') and user == 'admin' and secrets.compare_digest(password, supplied)
+            return value.startswith('Basic ') and secrets.compare_digest(user.encode(), username.encode()) and secrets.compare_digest(password.encode(), supplied.encode())
         except (ValueError, UnicodeError):
             return False
 
@@ -268,7 +269,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {'error': 'Acesso disponível apenas pelo endereço local.'})
         path = urlparse(self.path).path
         if not self.operator_ok(path):
-            return self.reply(401, {'error': 'Entre como admin com a senha da operação.'}, headers={'WWW-Authenticate': 'Basic realm="Nexite", charset="UTF-8"'})
+            return self.reply(401, {'error': 'Entre com o usuário e a senha da operação.'}, headers={'WWW-Authenticate': 'Basic realm="Nexite", charset="UTF-8"'})
         if path == '/comece':
             return self.reply(200, commerce.intake_page(csrf_token()), 'text/html; charset=utf-8')
         if path.startswith('/cliente/'):
