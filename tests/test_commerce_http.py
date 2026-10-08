@@ -179,8 +179,13 @@ class CommerceHttpTests(unittest.TestCase):
         self.assertEqual(self.request('GET', '/comece')[0], 200)
 
     def test_panel_state_reports_the_research_funnel(self):
-        status, _, body = self.request('GET', '/api/state', headers=self.admin_header())
+        # Stored research is read only for the page that shows it.
+        plain = json.loads(self.request('GET', '/api/state', headers=self.admin_header())[2])
+        self.assertFalse({'search_jobs', 'research_funnel'} & set(plain))
+        self.assertTrue({'leads', 'settings', 'search', 'commerce'} <= set(plain))
+        status, _, body = self.request('GET', '/api/state?research=1', headers=self.admin_header())
         self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)['search_jobs'], [])
         funnel = json.loads(body)['research_funnel']
         self.assertGreaterEqual(funnel.pop('registry_left'), 0)
         self.assertEqual([funnel.pop(key) for key in ('queries', 'pages', 'refused')], [0, 0, 0])

@@ -39,7 +39,7 @@ async function loadLead(id) {
 function applyLead(saved) { state.leads = state.leads.map(l => l.id === saved.id ? saved : l); stale = true; render(); }
 function reviewQueue(except) { return state.leads.filter(l => l.awaiting_review && l.id !== except); }
 async function refresh() {
-  state = await api('/api/state'); stale = false;
+  state = await api('/api/state' + (location.hash.startsWith('#discover') ? '?research=1' : '')); stale = false;
   // The list is a summary; the business open in the dialog is read in full.
   const open = $('#modal');
   if (open?.open && state.leads.some(l => l.id === open.dataset.leadId)) await loadLead(open.dataset.leadId);
@@ -195,5 +195,5 @@ document.addEventListener('submit',async event=>{
 document.addEventListener('input', event=>{
   if(event.target.id==='search') {const position=event.target.selectionStart; query=event.target.value; render(); $('#search').focus(); $('#search').setSelectionRange(position,position);}
 });
-window.addEventListener('hashchange',()=>{render(); if(stale) refresh().catch(error=>notify(error.message,true));});
+window.addEventListener('hashchange',()=>{render(); if(stale || (location.hash.startsWith('#discover') && !state.search_jobs)) refresh().catch(error=>notify(error.message,true));});
 window.addEventListener('DOMContentLoaded',()=>{refresh().catch(error=>{$('#content').innerHTML=`<section class="panel empty"><h1>Não foi possível carregar a operação.</h1><p>${esc(error.message)}</p><p>Confira se o servidor local está em execução e recarregue a página.</p></section>`;});});

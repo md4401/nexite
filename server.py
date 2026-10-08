@@ -427,7 +427,9 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = settings(db)
                 storage = 'postgres' if isinstance(db, database.PostgresConnection) else 'sqlite'
             search_status = discovery.service_status()
-            recent = DISCOVERY.jobs()
+            # Stored research is the heaviest read; only the page that shows it asks for it.
+            wanted = parse_qs(urlparse(self.path).query).get('research') == ['1']
+            recent = DISCOVERY.jobs() if wanted else []
             jobs = [{k:v for k,v in job.items() if k not in ('results','candidates','_query_cache','seed_results','active_candidate')} | {'result_count':len(job['results'])} for job in recent]
             found = [result for job in recent for result in job['results']]
             real = [lead for lead in leads if not lead['demo']]
@@ -448,7 +450,7 @@ class Handler(BaseHTTPRequestHandler):
                       'registry_left': len(registry.seeds(cfg['city'], cfg['segment'], skip={n for n in (
                           research_quality._registry_number(item) for item in real + found) if n}, limit=10**6))}
             commercial = COMMERCE.state()
-            return self.reply(200, {'leads': [summary(lead) for lead in leads], 'settings': cfg, 'events': events, 'search':search_status, 'search_jobs':jobs, 'research_funnel': funnel, 'commerce': commercial,
+            return self.reply(200, {'leads': [summary(lead) for lead in leads], 'settings': cfg, 'events': events, 'search':search_status, **({'search_jobs': jobs, 'research_funnel': funnel} if wanted else {}), 'commerce': commercial,
                 'integrations': {'discovery': search_status['available'], 'whatsapp': False, 'payment': False,
                                  'database': storage, 'hosting': discovery.cloud_mode() and not operations.verify_production_config('0.0.0.0')}})
         if re.fullmatch(r'/api/leads/[a-f0-9]+', path):

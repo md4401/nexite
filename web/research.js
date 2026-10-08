@@ -1,4 +1,4 @@
-let searchJob = null, searchTimer = null, completedRefresh = '', searchStatusJobId = '', searchStatusFilter = 'all';
+let searchJob = null, searchTimer = null, searchStatusJobId = '', searchStatusFilter = 'all';
 const sourceLabels = {web:'Internet',instagram:'Instagram',facebook:'Facebook',maps:'Google Maps'};
 const jobLabels = {queued:'Na fila',running:'Pesquisando',completed:'Concluída',empty:'Sem resultados',failed:'Falhou',cancelled:'Cancelada',interrupted:'Interrompida'};
 const siteVerdictLabels = {with_site:'Site próprio identificado',possible_site:'Possível site próprio',no_site_found:'Nenhum site identificado',unresolved:'Inconclusivo'};
@@ -210,13 +210,14 @@ function startSearchPolling() {
 }
 async function selectSearchJob(id, updateHistory=true) {
   const job=await api(`/api/discovery/jobs/${id}`);
+  // Only a search seen running and now finished changed anything; opening an old one reloads nothing.
+  const finished=searchJob&&searchJob.id===id&&['running','queued'].includes(searchJob.status);
   searchJob=job;
   const area=$('#search-job-area');
   if(area) area.innerHTML=renderSearchJob(job);
   if(['running','queued'].includes(job.status)) startSearchPolling();
-  else if(completedRefresh!==job.id+job.status){
-    completedRefresh=job.id+job.status;
-    state=await api('/api/state');
+  else if(finished){
+    state=await api('/api/state?research=1');
     if(current==='discover')render();
   }
 }
