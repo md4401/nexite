@@ -190,7 +190,7 @@ class ReviewFixTests(unittest.TestCase):
 
     def test_profile_states_more_about_the_business_than_contact_data(self):
         node = dict(STRUCTURED, description='Barbearia tradicional desde 2015.', logo='https://cdn.example/logo.png',
-                    geo={'latitude': -23.53, 'longitude': -46.79}, paymentAccepted=['Pix', 'Cash', 'Credit Card'], priceRange='BRL 25 - 100',
+                    geo={'latitude': -23.53, 'longitude': -46.79}, paymentAccepted=['Pix', 'Cash', 'Credit Card'], priceRange='BRL 25 - 199.89',
                     employee=[{'name': 'Fulano'}, {'name': 'Beltrano'}],
                     sameAs=['https://augustobarbeiro.com', 'https://m.facebook.com/?_rdr', 'https://www.instagram.com/_augustobarbeiro/'])
         page = '<html><head><title>Augusto Barbeiro - Osasco</title><script type="application/ld+json">' + json.dumps(node) + '</script></head><body>Augusto Barbeiro em Osasco.</body></html>'
@@ -199,7 +199,7 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(reason, '')
         self.assertEqual({kind: found.get(kind) for kind in ('description', 'logo', 'location', 'payment', 'price_range', 'team', 'cep', 'instagram')},
                          {'description': 'Barbearia tradicional desde 2015.', 'logo': 'https://cdn.example/logo.png', 'location': '-23.53, -46.79',
-                          'payment': 'Pix, dinheiro, cartão de crédito', 'price_range': 'R$ 25 a 100', 'team': '2 profissionais', 'cep': '06112-010',
+                          'payment': 'Pix, dinheiro, cartão de crédito', 'price_range': 'R$ 25 a 199,89', 'team': '2 profissionais', 'cep': '06112-010',
                           'instagram': 'https://www.instagram.com/_augustobarbeiro/'})
         # The platform's placeholder address and the people's names are not collected.
         self.assertNotIn('facebook', found)
@@ -240,6 +240,16 @@ class ReviewFixTests(unittest.TestCase):
         page = commerce.intake_page('token')
         self.assertIn('name="hours"', page)
         self.assertIn('<option>Gerente</option>', page)
+
+    def test_street_titles_do_not_split_one_address_in_two(self):
+        pairs = [('R. Profª José Azevedo Minhoto, 196 - Km 18', 'Rua Prof Jose Azevedo Minhoto 196 KM18'),
+                 ('Avenida General Pedro Pinho, 832', 'Av Gen Pedro Pinho, 832 - Pestana'),
+                 ('Rua Doutor Mariano, 50', 'Rua Mariano, 50')]
+        for first, second in pairs:
+            with self.subTest(first=first):
+                self.assertEqual(research_quality._street_key(first), research_quality._street_key(second))
+        self.assertNotEqual(research_quality._street_key('Rua General, 10'), research_quality._street_key('Rua Coronel, 10'))
+        self.assertNotEqual(research_quality._street_key('Rua Doutor Mariano, 50'), research_quality._street_key('Rua Doutor Mariano, 52'))
 
 
 if __name__ == '__main__':

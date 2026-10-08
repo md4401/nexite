@@ -700,7 +700,7 @@ def extract_public_page(text, url, name, city, trusted=False):
             payment=re.sub(english,portuguese,payment,flags=re.I)
         stated('payment',payment)
         price_range=node.get('priceRange') if isinstance(node.get('priceRange'),str) else ''
-        stated('price_range',re.sub(r'^BRL\s*(\d+)\s*-\s*(\d+)$',r'R$ \1 a \2',price_range.strip()))
+        stated('price_range',re.sub(r'^BRL\s*([\d.,]+)\s*-\s*([\d.,]+)$',lambda found:f"R$ {found[1].replace('.',',')} a {found[2].replace('.',',')}",price_range.strip()))
         staff=node.get('employee')
         if isinstance(staff,list) and staff:
             stated('team',f'{len(staff)} profissionais')  # the count only; names of people are not collected
