@@ -474,6 +474,16 @@ def rdap_domain_count(number):
     return total
 
 
+def cep_lookup(cep):
+    """District and city of a postcode from the public postcode service, or None when it is unknown."""
+    digits=re.sub(r'\D','',str(cep))
+    if len(digits)!=8:
+        return None
+    with request.urlopen(request.Request(f'https://viacep.com.br/ws/{digits}/json/',headers={'User-Agent':USER_AGENT}),timeout=8) as response:
+        data=json.loads(response.read(20000))
+    return None if data.get('erro') else {'district':str(data.get('bairro') or ''),'city':str(data.get('localidade') or ''),'uf':str(data.get('uf') or '')}
+
+
 def rdap_lookup(host):
     """Registration of a .br domain: None when free, otherwise the registrant's company number (may be empty)."""
     req = request.Request('https://rdap.registro.br/domain/' + host, headers={'User-Agent': USER_AGENT, 'Accept': 'application/rdap+json'})
@@ -674,6 +684,30 @@ def extract_public_page(text, url, name, city, trusted=False):
                 days=item.get('dayOfWeek',[]);days=days if isinstance(days,list) else [days]
                 label=days_label(days)
                 facts.append({'field':'hours','value':f"{label}: {item['opens']}–{item['closes']}",'source':url,'verified':False,'confidence':'horário estruturado; conferir'})
+        def stated(kind, value, target=url):
+            value=' '.join(str(value or '').split())[:300]
+            if value and not any(d['kind']==kind for d in details):
+                details.insert(0,{'kind':kind,'value':value,'url':target,'source':url,'at':timestamp(),'verified':False})
+        stated('description',node.get('description') if isinstance(node.get('description'),str) else '')
+        logo=node.get('logo'); logo=public_link(logo.get('url','') if isinstance(logo,dict) else logo if isinstance(logo,str) else '',url)
+        stated('logo',logo,logo or url)
+        geo=node.get('geo')
+        if isinstance(geo,dict) and geo.get('latitude') and geo.get('longitude'):
+            stated('location',f"{geo['latitude']}, {geo['longitude']}")
+        payment=node.get('paymentAccepted')
+        stated('payment',', '.join(str(item) for item in payment) if isinstance(payment,list) else payment if isinstance(payment,str) else '')
+        stated('price_range',node.get('priceRange') if isinstance(node.get('priceRange'),str) else '')
+        staff=node.get('employee')
+        if isinstance(staff,list) and staff:
+            stated('team',f'{len(staff)} profissionais')  # the count only; names of people are not collected
+        postal=node.get('address',{}).get('postalCode') if isinstance(node.get('address'),dict) else ''
+        stated('cep',postal if isinstance(postal,str) and re.fullmatch(r'\d{5}-?\d{3}',postal.strip()) else '')
+        for profile in structured_links[:12]:
+            link=public_link(profile,url) if isinstance(profile,str) else ''
+            handle=urlparse(link).path.strip('/') if link else ''
+            # A bare network address (no profile after the host) is the platform's placeholder, not the business.
+            if handle and source_type(link) in ('instagram','facebook') and profile_result({'url':link,'source':source_type(link)}):
+                stated(source_type(link),link,link)
         rating=node.get('aggregateRating')
         if isinstance(rating,dict):
             try:
@@ -852,7 +886,9 @@ def enrich_public(candidate, city, page_limit, stop, checkpoint=None):
 def research_coverage(candidate):
     found={f['field'] for f in candidate['facts']}|{d['kind'] for d in candidate.get('details',[])}
     fields={'name':'Nome','address':'Endereço','phone':'Telefone','hours':'Horários','services':'Serviços',
-            'email':'E-mail','whatsapp':'WhatsApp','booking':'Agendamento','price':'Preços','image':'Imagens'}
+            'email':'E-mail','whatsapp':'WhatsApp','booking':'Agendamento','price':'Preços','image':'Imagens',
+            'rating':'Avaliações','description':'Apresentação','logo':'Logo','payment':'Formas de pagamento','team':'Equipe',
+            'location':'Localização no mapa','district':'Bairro','instagram':'Instagram','facebook':'Facebook'}
     return {'found':[label for key,label in fields.items() if key in found],
             'missing':[label for key,label in fields.items() if key not in found],
             'domains':len({domain(s['url']) for s in candidate['sources'] if s['source']!='maps'}),
@@ -1374,6 +1410,8 @@ class DiscoveryService:
             enrich_public(candidate, job['city'], job.get('page_limit', 6), stop,
                           checkpoint=lambda: self.progress(job, stop, active_candidate=candidate))
             if stop.is_set(): return False
+            if job.get('probe_domains'):
+                self.locate(candidate, job['city'])
             candidate['identity'] = research_quality.identity_assessment(candidate, job['city'])
             candidate['site_verdict'] = research_quality.site_assessment(candidate, job['city'])
             candidate['stage'] = 'enrich'
@@ -1438,6 +1476,25 @@ class DiscoveryService:
         except (OSError, ValueError):
             job['warnings'].append('Listagem de agendamento indisponível; a pesquisa seguiu pelas outras fontes.')
         return seeds
+
+    @staticmethod
+    def locate(candidate, city):
+        """District from the postcode, and a note when the postcode belongs to another city."""
+        details = candidate.setdefault('details', [])
+        if any(d['kind'] == 'district' for d in details):
+            return
+        text = ' '.join([d['value'] for d in details if d['kind'] == 'cep'] + [f['value'] for f in candidate['facts'] if f['field'] == 'address'])
+        found = re.search(r'\b\d{5}-?\d{3}\b', text)
+        try:
+            place = cep_lookup(found[0]) if found else None
+        except Exception:
+            place = None  # the postcode service is a convenience; research does not depend on it
+        if not place:
+            return
+        if place['district']:
+            details.insert(0, {'kind': 'district', 'value': f"{place['district']} ({place['city']}/{place['uf']})", 'url': '', 'source': 'https://viacep.com.br/', 'at': timestamp(), 'verified': False})
+        if research_quality._city_key(place['city']) != research_quality._city_key(city):
+            candidate.setdefault('page_notes', []).append({'url': '', 'reason': f"O CEP {found[0]} pertence a {place['city']}/{place['uf']}, não a {city}; conferir o endereço."})
 
     @staticmethod
     def instagram(candidate, city):

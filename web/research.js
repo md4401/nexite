@@ -132,7 +132,9 @@ function renderCandidateResult(result,index,job,running) {
 const collectedFields=[['address','Endereço'],['phone','Telefone'],['hours','Horário'],['services','Serviços']];
 function collectedRow(result) {
   const facts=Array.isArray(result.facts)?result.facts:[], details=Array.isArray(result.details)?result.details:[], sources=Array.isArray(result.sources)?result.sources:[];
-  const values=field=>[...new Set(facts.filter(f=>f.field===field).map(f=>String(f.value).trim()).filter(Boolean))];
+  // The registry phone may be the accountant's: a number the business published itself comes first.
+  const own=f=>f.confidence==='cadastro oficial (CNPJ)'?1:0;
+  const values=field=>[...new Set([...facts].sort((a,b)=>own(a)-own(b)).filter(f=>f.field===field).map(f=>String(f.value).trim()).filter(Boolean))];
   const kinds=kind=>details.filter(d=>d.kind===kind);
   const cells=collectedFields.map(([field])=>{
     const found=values(field);
@@ -150,10 +152,16 @@ function collectedRow(result) {
   if(kinds('email').length)extras.push('e-mail');
   if(kinds('whatsapp').length)extras.push('link de WhatsApp');
   if(kinds('booking').length)extras.push('agendamento online');
+  const one=(kind,label)=>{const found=kinds(kind)[0]; if(found)extras.push(label(found.value));};
+  one('district',value=>`bairro ${value}`); one('team',value=>value); one('payment',value=>`pagamento: ${value.slice(0,40)}`);
+  one('price_range',value=>`faixa de preço ${value}`); one('description',()=> 'apresentação'); one('logo',()=> 'logo'); one('location',()=> 'ponto no mapa');
+  one('instagram',value=>`Instagram @${value.replace(/\/+$/,'').split('/').pop()}`); one('facebook',()=> 'página no Facebook');
   const networks=[...new Set(sources.map(s=>s.source).filter(s=>s==='instagram'||s==='facebook'))].map(s=>sourceLabels[s]||s);
   if(networks.length)extras.push(networks.join(' e '));
   const missing=collectedFields.filter((_,index)=>!cells[index]).map(([,label])=>label.toLowerCase());
   if(!kinds('image').length)missing.push('fotos');
+  if(!kinds('logo').length)missing.push('logo');
+  if(!kinds('instagram').length&&!kinds('facebook').length&&!sources.some(s=>s.source==='instagram'||s.source==='facebook'))missing.push('redes sociais');
   return {cells,extras,missing};
 }
 function renderCollectedTable(results) {

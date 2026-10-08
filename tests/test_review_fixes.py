@@ -188,6 +188,39 @@ class ReviewFixTests(unittest.TestCase):
         self.assertIn('(11) 98888-7777', page)
         self.assertNotIn('5511988887777', page)
 
+    def test_profile_states_more_about_the_business_than_contact_data(self):
+        node = dict(STRUCTURED, description='Barbearia tradicional desde 2015.', logo='https://cdn.example/logo.png',
+                    geo={'latitude': -23.53, 'longitude': -46.79}, paymentAccepted=['Pix', 'Cartão'], priceRange='$$',
+                    employee=[{'name': 'Fulano'}, {'name': 'Beltrano'}],
+                    sameAs=['https://augustobarbeiro.com', 'https://m.facebook.com/?_rdr', 'https://www.instagram.com/_augustobarbeiro/'])
+        page = '<html><head><title>Augusto Barbeiro - Osasco</title><script type="application/ld+json">' + json.dumps(node) + '</script></head><body>Augusto Barbeiro em Osasco.</body></html>'
+        _, _, details, reason = discovery.extract_public_page(page, PROFILE, NAME, 'Osasco')
+        found = {detail['kind']: detail['value'] for detail in details}
+        self.assertEqual(reason, '')
+        self.assertEqual({kind: found.get(kind) for kind in ('description', 'logo', 'location', 'payment', 'price_range', 'team', 'cep', 'instagram')},
+                         {'description': 'Barbearia tradicional desde 2015.', 'logo': 'https://cdn.example/logo.png', 'location': '-23.53, -46.79',
+                          'payment': 'Pix, Cartão', 'price_range': '$$', 'team': '2 profissionais', 'cep': '06112-010',
+                          'instagram': 'https://www.instagram.com/_augustobarbeiro/'})
+        # The platform's placeholder address and the people's names are not collected.
+        self.assertNotIn('facebook', found)
+        self.assertNotIn('Fulano', json.dumps(details))
+
+    def test_postcode_gives_the_district_and_flags_another_city(self):
+        from unittest.mock import patch
+        candidate = {'facts': [{'field': 'address', 'value': 'Avenida Horácio Lafer, 991, Osasco, São Paulo, 06112-010'}], 'details': []}
+        with patch('discovery.cep_lookup', return_value={'district': 'Jardim das Flores', 'city': 'Osasco', 'uf': 'SP'}) as lookup:
+            discovery.DiscoveryService.locate(candidate, 'Osasco')
+            discovery.DiscoveryService.locate(candidate, 'Osasco')
+        lookup.assert_called_once_with('06112-010')
+        self.assertEqual(candidate['details'][0]['value'], 'Jardim das Flores (Osasco/SP)')
+        self.assertNotIn('page_notes', candidate)
+        other = {'facts': [{'field': 'address', 'value': 'Rua A, 10, 01310-100'}], 'details': []}
+        with patch('discovery.cep_lookup', return_value={'district': 'Bela Vista', 'city': 'São Paulo', 'uf': 'SP'}):
+            discovery.DiscoveryService.locate(other, 'Osasco')
+        self.assertIn('pertence a São Paulo/SP', other['page_notes'][0]['reason'])
+        with patch('discovery.cep_lookup', side_effect=OSError('down')):
+            discovery.DiscoveryService.locate({'facts': [{'field': 'address', 'value': 'Rua A, 10, 01310-100'}], 'details': []}, 'Osasco')
+
 
 if __name__ == '__main__':
     unittest.main()
