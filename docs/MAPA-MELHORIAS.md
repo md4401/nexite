@@ -357,6 +357,28 @@ Problemas que não estavam nas tabelas anteriores. Cada um foi observado em prod
 | Um teste do projeto proíbe qualquer link externo no site gerado, o que impede botão de agendamento e mapa. | Rever a regra: permitir destinos confirmados (perfil de agendamento, rota) mantendo a proibição de recursos externos carregados pela página. | **Não.** Decisão de produto pendente. |
 | O formulário público e as prévias só atendem barbearias, enquanto a pesquisa já importa pet shops. | Deixar claro no painel que pet shops são só pesquisa, ou concluir qualificação e textos do segundo segmento. | **Não.** Um pet shop importado hoje não chega à prévia. |
 
+### Prioridade entre os pontos adicionais
+
+Nenhum dos 27 pontos acima foi corrigido; estão apenas registrados. Ordem sugerida, do que mais trava o caminho até uma prévia vendável:
+
+1. **Negócio só com redes sociais entra sem serviços nem horário.** O cartão deve dizer o que falta e o portal deve pedir os dados ao responsável.
+2. **As fontes de partida acabam** (cerca de 130 barbearias em Osasco). Repesquisar inconclusivos após a validade, acrescentar cidades vizinhas uma a uma e mostrar quantas sementes restam.
+3. **Listagens com endereço e padrão fixos no código.** Avisar quando uma fonte devolver zero em duas execuções seguidas.
+4. **Mesmo nome com CNPJs diferentes ocupa duas vagas do lote.** Agrupar por nome e endereço antes de pesquisar.
+5. **Nome exibido ruim e sem como renomear.**
+6. **Duas sessões editando a mesma pasta.** Uma pasta ou ramo por sessão.
+7. **Resposta do painel passa do limite da hospedagem por volta de 650 cadastros.** Lista resumida e detalhe sob demanda.
+8. **Senha única, sem registro de quem confirmou cada dado.**
+9. **URL do banco em dois lugares** (Vercel e GitHub): trocar a senha exige atualizar os dois.
+10. **Cópia semanal com telefones de clientes e nunca restaurada em teste.**
+11. **Domínio emprestado visível ao cliente.**
+12. **Sem aviso fora do painel para pedido do formulário.**
+13. **Serviços do cardápio confirmados um a um.**
+14. **Regra que proíbe links externos no site** impede botão de agendamento e mapa: decisão do responsável.
+15. **Pet shops importados não chegam à prévia.**
+
+O agendamento horário do GitHub disparou uma única vez em cerca de nove horas e meia (conferido às 10:59 UTC de 8 de outubro); as quatro chamadas diárias da Vercel seguem sendo a garantia.
+
 ## Referências externas conferidas nesta atualização
 
 - **WhatsApp:** a [política oficial de mensagens](https://whatsappbusiness.com/policy/) exige permissão para contato, templates aprovados para início de conversa e para mensagens fora da janela de atendimento de 24 horas; também exige um caminho claro de escalonamento. Essa consulta verifica a regra do serviço, não a liberação da conta Nexite.
