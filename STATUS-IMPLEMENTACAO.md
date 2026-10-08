@@ -1,5 +1,7 @@
 # Estado atual da produção — 7 de outubro de 2026
 
+Atualização da pesquisa: fluxo v2 publicado em `agendaiclinica.com`, com identidade conservadora, quatro estados de site, triagem antes do enriquecimento, cache válido por 7 dias, intervalo compartilhado, bairros alternados e retomada dos inconclusivos. Passaram 142 testes locais e 11 verificações no Neon isolado. O lote real de cinco candidatos concluiu 23 consultas/11 páginas, mas todos ficaram inconclusivos por identidade insuficiente; não houve importação ou atualização. O Maps continua com HTTP 403. Precisão real e amostra ampliada de 30 negócios ainda não estão validadas. Detalhes em `VALIDACAO.md` e `IMPLEMENTACAO-PESQUISA.md`.
+
 A aplicação está online na Vercel e conectada ao Neon `sparkling-lake-22429744`, branch `production`, usando a conexão pooled da role não proprietária `nexite_app`. O RLS com `FORCE` está ativo nas 14 tabelas. Foram migrados 14 leads; a primeira pesquisa concluída adicionou 2 e atualizou 1, totalizando 16. O SQLite local foi preservado.
 
 118 testes de backend locais e 30 testes de comércio no branch Neon temporário passaram. O branch temporário foi apagado; `production` e o branch preexistente `vercel-dev` continuam. A primeira execução manual e a retomada final do workflow horário `nexite-worker.yml` terminaram com sucesso. O Cron Vercel continua como fallback diário.

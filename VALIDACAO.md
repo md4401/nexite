@@ -50,3 +50,15 @@ A evolução funcional e as dependências estão em `STATUS-IMPLEMENTACAO.md` e 
 - HTTPS real: saúde e formulário 200; painel/API privada e cron sem autorização 401; acesso autenticado 200 com 16 leads e origem pública `https://agendaiclinica.com`.
 - Configurações conferidas em 1440×1000 e 390×844, sem erros ou overflow. Provedores comerciais continuam desativados. Relatórios: `test-output/domain-http-validation.json` e `test-output/domain-settings-validation.json`.
 - Worker atualizado para o novo domínio; execução manual `37714688307` concluída com sucesso. Aplicação continua na Vercel e banco no Neon.
+
+## Pesquisa v2 — publicação e piloto
+
+- Publicada a implementação `6049ef0` na Vercel, deployment `dpl_8yUUASiQfUeCgEQSDBmkSn8oosUR`, READY, com alias `agendaiclinica.com`. O painel autenticado confirmou os novos limites 5/6/1/60 e o banco Postgres em computador e celular.
+- **142 testes locais passaram.** No Neon isolado, passaram dez testes do fluxo/persistência e uma regressão adicional de intervalo compartilhado: **11 verificações remotas**. Provedores externos foram simulados. A branch `research-v2-validation` foi removida; `production` e `vercel-dev` permaneceram. Arquivos temporários com conexões foram removidos.
+- Navegador com dados sintéticos validou os quatro filtros, precedência do estado inconclusivo, retomada seletiva, detalhes de fonte/acesso/data e duração. Navegador real em 1440×1000 e 390×844 respondeu 200, sem erros ou transbordamento; saúde 200, API privada e cron sem autorização 401. Vendas e oferta continuaram desativadas.
+- Worker GitHub na versão `6049ef0`, execução `37719610693`, terminou com sucesso durante o piloto, respeitando o lease da pesquisa em andamento.
+- Piloto real `973300fcc085022b`: **5 candidatos, 23 consultas, 11 páginas lidas, 0 importações e 0 atualizações**. Todos ficaram inconclusivos por identidade insuficiente. Nenhum resultado foi promovido automaticamente a oportunidade sem site. Os 16 cadastros existentes foram preservados. A Places API retornou novamente **HTTP 403**.
+- Conferência assistida das referências públicas do lote encontrou evidência de diretórios/plataformas e dúvidas de unidade; isso não fornece rótulo definitivo sobre existência de site para esses cinco negócios. Não há denominador de oportunidades elegíveis para calcular precisão. A amostra conferida de 30 negócios e as metas de precisão/economia em produção continuam pendentes de validação; volume diário não foi ampliado.
+- A comparação sintética de quatro cenários contou 36 consultas no fluxo anterior contra 10 no novo. Os conjuntos reais do lote anterior e deste piloto são diferentes, portanto 55 contra 23 não constitui comparação controlada de economia.
+
+Evidências privadas em `test-output/research-v2-tests.txt`, `research-neon-v2-integration.json`, `research-v2-browser-audit.json`, `research-production-browser.json` e `research-v2-production-pilot.json`. Backup anterior em `backups/before-research-v2.json`. O relatório de implementação está em `IMPLEMENTACAO-PESQUISA.md`.

@@ -19,4 +19,4 @@ Implementada em 7 de outubro de 2026. A mudança usa o banco e o worker existent
 - Comparação sintética: 36 consultas no fluxo anterior contra 10 no novo, em quatro cenários fixos. Não representa economia ou precisão comprovadas em produção.
 - Backup privado da produção criado antes da publicação; nenhuma pesquisa antiga estava ativa.
 
-Os resultados do banco remoto e do lote real são registrados em `VALIDACAO.md`. Precisão real não recebe percentual antes de uma amostra conferida. O acesso direto à Places API depende da autorização da chave no Google Cloud; pesquisas públicas continuam disponíveis.
+O lote real de cinco candidatos terminou com 23 consultas e 11 páginas lidas. Todos ficaram inconclusivos por falta de identidade suficiente; nenhum cadastro foi alterado. O Maps retornou HTTP 403. Resultados completos em `VALIDACAO.md`. A amostra ampliada de 30 negócios e a precisão real permanecem sem validação; não há percentual comprovado. O acesso direto à Places API depende da autorização da chave no Google Cloud; pesquisas públicas continuam disponíveis.
