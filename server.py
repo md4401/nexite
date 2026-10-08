@@ -276,6 +276,14 @@ class Handler(BaseHTTPRequestHandler):
             allowed.add(os.environ['VERCEL_URL'])
         return self.headers.get('Host', '') in allowed
 
+    def operator_name(self):
+        """Who is acting, for the record kept with each confirmation."""
+        try:
+            value = getattr(self, 'headers', None).get('Authorization', '')
+            return base64.b64decode(value.removeprefix('Basic '), validate=True).decode().split(':', 1)[0][:60] or 'operador'
+        except (AttributeError, ValueError, UnicodeError):
+            return 'operador'
+
     def operator_ok(self, path):
         if path.startswith(('/cliente/', '/preview/', '/site/', '/webhooks/', '/public/')) or path in ('/comece', '/checkout/return'):
             return True
@@ -366,7 +374,10 @@ class Handler(BaseHTTPRequestHandler):
             found = [result for job in recent for result in job['results']]
             real = [lead for lead in leads if not lead['demo']]
             checked = [lead for lead in real if lead.get('discovery') and lead['website_state'] != 'unknown']
-            funnel = {'researched': len(found), 'identity': sum((r.get('identity') or {}).get('status') == 'supported' for r in found),
+            refused = sum('não permitida' in note.get('reason', '') or 'Não foi possível ler' in note.get('reason', '')
+                          for result in found for note in result.get('page_notes', []))
+            funnel = {'queries': sum(job.get('queries', 0) for job in recent), 'pages': sum(job.get('pages_read', 0) for job in recent),
+                      'refused': refused, 'researched': len(found), 'identity': sum((r.get('identity') or {}).get('status') == 'supported' for r in found),
                       'eligible': sum(r['site_filter']['eligible'] for r in found), 'imported': sum(bool(r.get('lead_id')) for r in found),
                       'confirmed': sum(any(f['verified'] for f in lead['facts']) for lead in real), 'preview': sum(lead['preview_current'] for lead in real),
                       # The operator's own check of digital presence is the measure of how often "no site" was wrong.
@@ -582,7 +593,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/commerce/portal':
             return COMMERCE.portal(str(data.get('lead_id', '')))
         if path == '/api/commerce/verify':
-            return COMMERCE.verify_manually(str(data.get('lead_id', '')), data.get('evidence'))
+            evidence = str(data.get('evidence') or '').strip()
+            return COMMERCE.verify_manually(str(data.get('lead_id', '')), evidence and f'{evidence} (registrado por {self.operator_name()})')
         if path == '/api/commerce/pause':
             with LOCK, connect() as db:
                 lead = get_lead(db, str(data.get('lead_id', '')))
@@ -684,6 +696,7 @@ class Handler(BaseHTTPRequestHandler):
                 lead['proposal'] = None
             lead['website_state'] = state
             lead['research_evidence'] = str(data.get('research_evidence', ''))[:2000]
+            lead['research_by'] = self.operator_name()
             event(db, lead['id'], f"{lead['name']}: pesquisa atualizada")
         elif action == 'fact':
             field, value, source = data.get('field'), str(data.get('value', '')).strip()[:1000], str(data.get('source', '')).strip()[:2000]
@@ -716,6 +729,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Confira se a fonte corresponde ao nome desse comércio.')
             fact['verified'] = True
             fact['confirmed_at'] = now()
+            fact['confirmed_by'] = self.operator_name()
             rate_source(db, fact['source'], True)
             lead['content_version'] += 1
             lead['approval'] = None
@@ -743,7 +757,7 @@ class Handler(BaseHTTPRequestHandler):
             if not menu:
                 raise ValueError('Não há serviços de perfil próprio aguardando confirmação.')
             for fact in menu:
-                fact.update(verified=True, confirmed_at=now())
+                fact.update(verified=True, confirmed_at=now(), confirmed_by=self.operator_name())
             rate_source(db, menu[0]['source'], True)
             lead['content_version'] += 1
             lead['approval'] = None
@@ -765,7 +779,7 @@ class Handler(BaseHTTPRequestHandler):
                 if (not fact['verified'] and key in keys
                         and (fact['field'] != 'name' or fact['value'].casefold() == lead['name'].casefold())):
                     keys.discard(key)
-                    fact.update(verified=True, confirmed_at=now())
+                    fact.update(verified=True, confirmed_at=now(), confirmed_by=self.operator_name())
                     rate_source(db, fact['source'], True)
                     changed += 1
             if not changed:

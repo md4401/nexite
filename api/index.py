@@ -22,6 +22,10 @@ def tick():
         # Expired external executions need reconciliation, never a blind resend.
         db.execute("UPDATE commerce_tasks SET status='reconcile',error='Execução interrompida; conferir o provedor.' WHERE status='running' AND kind IN ('reply','checkout') AND due_at<?", (server.now(),))
         db.execute("UPDATE commerce_tasks SET status='queued' WHERE status='running' AND kind IN ('prepare','publish') AND due_at<?", (server.now(),))
+        import json
+        stored = json.loads(db.execute('SELECT data FROM commerce_config WHERE id=1').fetchone()[0])
+        stored['last_tick_at'] = server.now()
+        db.execute('UPDATE commerce_config SET data=? WHERE id=1', (json.dumps(stored),))
         cfg = server.COMMERCE.config(db) | server.settings(db)
     server.COMMERCE.scan()
     tasks = 0
@@ -71,7 +75,8 @@ class handler(server.Handler):
         if path == '/api/health' and method == 'GET':
             with server.connect() as db:
                 db.execute('SELECT 1').fetchone()
-            return self.reply(200, {'ok': True, 'service': 'Nexite', 'database': 'postgres'})
+            return self.reply(200, {'ok': True, 'service': 'Nexite', 'database': 'postgres',
+                                    'version': os.environ.get('VERCEL_GIT_COMMIT_SHA', '')[:7]})
         return getattr(super(), 'do_' + method)()
 
     def do_GET(self):

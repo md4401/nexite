@@ -183,6 +183,7 @@ class CommerceHttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         funnel = json.loads(body)['research_funnel']
         self.assertGreaterEqual(funnel.pop('registry_left'), 0)
+        self.assertEqual([funnel.pop(key) for key in ('queries', 'pages', 'refused')], [0, 0, 0])
         self.assertRegex(funnel.pop('registry_month'), r'^(\d{4}-\d{2})?$')
         self.assertEqual(funnel, {'researched': 0, 'identity': 0, 'eligible': 0, 'imported': 0, 'confirmed': 0, 'preview': 0, 'reviewed': 0, 'had_site': 0})
 
@@ -195,6 +196,21 @@ class CommerceHttpTests(unittest.TestCase):
         self.assertEqual((status, json.loads(body)['claimed']), (200, True))
         run.assert_called_once_with(max_seconds=120)
         self.assertEqual(self.request('POST', '/api/discovery/run', b'{}', {'Content-Type': 'application/json', 'X-Vitrine-Request': '1'})[0], 401)
+
+    def test_confirmations_record_who_made_them(self):
+        lead = self.add_lead('Barbearia Autoria', '11999990000')
+        headers = {**self.admin_header(), 'Content-Type': 'application/json', 'X-Vitrine-Request': '1'}
+        def post(action, **data):
+            with server.connect() as db:
+                revision = server.get_lead(db, lead['id'])['revision']
+            status, _, body = self.request('POST', f"/api/leads/{lead['id']}/{action}", json.dumps({'revision': revision, **data}).encode(), headers)
+            self.assertEqual(status, 200, body)
+            return json.loads(body)
+        saved = post('fact', field='services', value='Corte', source='https://guia.example/p', verified=False)
+        saved = post('confirm-fact', fact_id=saved['facts'][0]['id'])
+        self.assertEqual(saved['facts'][0]['confirmed_by'], 'admin')
+        saved = post('edit', website_state='not_found', research_evidence='Conferência de teste')
+        self.assertEqual(saved['research_by'], 'admin')
 
 
 if __name__ == '__main__':

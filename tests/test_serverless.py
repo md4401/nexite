@@ -64,6 +64,21 @@ class ServerlessTests(unittest.TestCase):
             self.assertEqual(self.request.reply.call_args.args[0], 503)
             self.assertNotIn('private password', str(self.request.reply.call_args))
 
+    def test_worker_tick_leaves_a_heartbeat_for_the_panel(self):
+        import tempfile
+        import api.index as cloud
+        import server
+        with tempfile.TemporaryDirectory() as folder, patch.object(server, 'DB_PATH', Path(folder) / 'tick.sqlite3'):
+            server.init_db()
+            server.DISCOVERY.init()
+            result = cloud.tick()
+            with server.connect() as db:
+                saved = server.COMMERCE.config(db)
+        self.assertEqual((result['ok'], result['research']['claimed']), (True, False))
+        self.assertRegex(saved['last_tick_at'], r'^20\d\d-\d\d-\d\dT')
+        # Writing the heartbeat must not disturb what the operator configured.
+        self.assertEqual((saved['enabled'], saved['research_enabled']), (False, False))
+
 
 if __name__ == '__main__':
     unittest.main()
