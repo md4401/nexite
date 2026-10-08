@@ -1,5 +1,13 @@
 # Validação da implementação
 
+## UI/UX dos sites gerados — 8 de outubro de 2026
+
+- **232 testes de backend passaram**, com bancos temporários e integrações simuladas. Saída: `test-output/template-unit.txt`. Incluem links de contato, telefone com DDD, e-mail malformado, distinção da abertura do CNPJ, ordem das seções e apresentação sem texto duplicado.
+- **96 cenários de navegador passaram:** 12 modelos × com/sem kit visual × quatro tamanhos (1440×1000, 768×1024, 390×844 e 320×800). Nomes de 101 e serviços de 137 caracteres sem espaços não provocaram rolagem lateral. Foram conferidos imagens decodificadas, navegação por teclado, títulos após âncoras, contatos e ordem das seções; sem erros de página/console ou requisições externas. Relatório: [template-audit.json](../reports/template-audit.json); 24 capturas em `test-output/template-*.png`. Imagens sintéticas e Edge local: não substitui um piloto com material real nem uma auditoria completa de acessibilidade.
+- **15 verificações da auditoria visual integrada passaram**, incluindo upload, seleção de kit, invalidação de aprovação, imagens na prévia e no ZIP. Relatório: [visual-audit.json](../reports/visual-audit.json).
+- Modelos mantêm suas 12 identidades; foram ajustados hierarquia, cartões/listas de serviços, navegação, foco por teclado, área dos botões, quebra de textos longos e contato fixo no celular. Sem capa confirmada, a apresentação usa uma coluna sem imagem decorativa substituta. Galerias têm proporções uniformes.
+- Incremento local, sem publicação, cobrança, mensagens ou alteração no banco de produção. Demonstrações usam conteúdo e imagens sintéticos. A conferência com fotos de comércios reais continua pendente.
+
 ## Kit visual e resiliência — 8 de outubro de 2026
 
 - **209 testes de backend passaram** em banco temporário, com provedores simulados: `test-output/unit-implementation.txt`. Cobrem processamento/limites de imagens, evidências de identidade e autorização, seleção por cadastro, invalidação de aprovação, arquivos ausentes/adulterados, manifesto imutável do pedido, imagens e hashes no ZIP, autenticação HTTP e isolamento de segredos do armazenamento. Os testes de saúde operacional foram reexecutados após acrescentar o vínculo com o cadastro.

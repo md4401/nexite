@@ -31,7 +31,7 @@ Execute os comandos deste README e dos guias a partir da raiz do projeto.
 | `tools/` | Gerador dos extratos de CNPJ. |
 | `public/` | Única pasta de arquivos estáticos da hospedagem; contém `robots.txt`. |
 | `tests/` | Testes de backend e auditorias de navegador. |
-| `reports/` | Relatórios JSON das quatro auditorias de navegador. |
+| `reports/` | Relatórios JSON das auditorias de navegador. |
 | `test-output/` | Capturas de tela e demais evidências locais de testes; ignoradas pelo Git. |
 | `archives/` | Pacotes ZIP anteriores, preservados como arquivos históricos; ignorados pelo Git. |
 | `data/` e `backups/` | Banco local e cópias privadas; ignorados pelo Git. |
@@ -44,7 +44,7 @@ As pastas ocultas de ferramentas, ambientes de dependências e arquivos privados
 - Pesquisa pode partir dos extratos de CNPJ e de perfis de agendamento, conferir domínios prováveis e registrar sinais do negócio/site. Provedores opcionais com chave complementam a pesquisa; não são necessários para a busca gratuita. Veja [Pesquisa](docs/PESQUISA.md).
 - Filtro de negócios sem site próprio identificado, cadastro/importação CSV, deduplicação e proveniência. Pesquisa importada permanece como sugestão, sem inventar confirmação ou autorização.
 - Qualificação de identidade, unidade, cobertura, dados essenciais e conflitos; diagnósticos separados para geração comercial.
-- Três layouts responsivos (clássico, editorial e minimalista) para cada segmento reconhecido (barbearia, pet shop, clínica e restaurante), com fallback sem fotos. A qualificação comercial continua restrita a barbearias. Além de nome, endereço, horário, telefone e serviços, o site tem lugar para preços, texto de apresentação, ano de abertura, avaliação, WhatsApp, e-mail, agendamento, Instagram e Facebook: a pesquisa sugere, o operador confirma, e só o confirmado aparece. O kit visual opcional aplica logo, capa, até seis fotos e paleta confirmada; fontes públicas nunca entram automaticamente no site. Conteúdo e chamadas de contato dependem de fatos confirmados. Prévias privadas vencem e não são indexadas; as rotas das imagens conferem token, versão e vínculo com o cadastro.
+- Três layouts responsivos (clássico, editorial e minimalista) para cada segmento reconhecido (barbearia, pet shop, clínica e restaurante), com fallback sem fotos. Serviços precedem o texto institucional; apresentações curtas aparecem uma única vez. Os modelos incluem navegação por teclado, chamadas de contato visíveis no celular e quebra de textos longos. A qualificação comercial continua restrita a barbearias. Além de nome, endereço, horário, telefone e serviços, o site tem lugar para preços, texto de apresentação, ano de abertura, avaliação, WhatsApp, e-mail, agendamento, Instagram e Facebook: a pesquisa sugere, o operador confirma, e só o confirmado aparece. O kit visual opcional aplica logo, capa, até seis fotos e paleta confirmada; fontes públicas nunca entram automaticamente no site. Conteúdo e chamadas de contato dependem de fatos confirmados. Prévias privadas vencem e não são indexadas; as rotas das imagens conferem token, versão e vínculo com o cadastro.
 - Upload autenticado no painel: até 12 candidatos JPEG/PNG/WebP estáticos por kit, com limite de 3 MB e 20 milhões de pixels por arquivo enviado. O processamento corrige orientação, remove metadados, limita o lado maior a 1920 px e grava WebP por hash. A seleção ativa aceita até 3,5 MB no total após otimização, para caber o ZIP na [resposta máxima de 4,5 MB das Vercel Functions](https://vercel.com/docs/functions/limitations#request-body-size). Seleção exige vínculo e autorização documentados e texto alternativo; capa precisa de pelo menos 800 × 450 px. A paleta extraída é só sugestão até a confirmação.
 - Fila comercial persistente, pausa global e individual, tarefas bloqueadas, retomada e conciliação de execuções incertas. A rotina identifica oportunidades qualificadas e aprovações atuais.
 - Pesquisa recorrente configurável: 1–20 candidatos por lote, intervalo de 6–168 horas, com padrões de 5 candidatos e 24 horas. Instalações novas começam com a rotina desligada. O workflow do GitHub prevê chamadas horárias; `vercel.json` prevê quatro chamadas diárias (00h10, 06h10, 12h00 e 18h10 UTC). Chamadas do worker não equivalem a novos lotes: o vencimento, a fila e os limites controlam a execução.
@@ -88,7 +88,7 @@ Contatos encontrados na pesquisa não autorizam prospecção fria por WhatsApp. 
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Os testes usam bancos temporários e provedores simulados. As auditorias `tests/audit.cjs`, `tests/discovery_audit.cjs`, `tests/commerce_audit.cjs` e `tests/visual_audit.cjs` usam Playwright externo apenas no desenvolvimento; gravam seus relatórios JSON em `reports/` e capturas em `test-output/`. Nenhum teste precisa enviar mensagens, pagar ou publicar fora do computador.
+Os testes usam bancos temporários e provedores simulados. As auditorias `tests/audit.cjs`, `tests/discovery_audit.cjs`, `tests/commerce_audit.cjs`, `tests/visual_audit.cjs` e `tests/template_audit.cjs` usam Playwright externo apenas no desenvolvimento; gravam seus relatórios JSON em `reports/` e capturas em `test-output/`. Nenhum teste precisa enviar mensagens, pagar ou publicar fora do computador.
 
 ## Arquivos principais
 

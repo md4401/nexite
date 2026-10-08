@@ -15,7 +15,7 @@ from site_templates import BASE_CSS, FALLBACK, MOBILE_CSS, SEGMENTS, TEMPLATE_CS
 
 _SINGLE_VALUE_FIELDS = ("name", "address", "hours", "phone")
 _LAYOUTS = {"classic", "editorial", "minimal"}
-LINK_FIELDS = ("booking", "whatsapp", "email", "instagram", "facebook")
+LINK_FIELDS = ("phone", "booking", "whatsapp", "email", "instagram", "facebook")
 _LINK_HOSTS = {"whatsapp": ("wa.me", "whatsapp.com"), "instagram": ("instagram.com",), "facebook": ("facebook.com",)}
 _EMAIL = re.compile(r"[A-Za-z0-9.!#$%&*+/_=?^-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\Z")
 _EXTERNAL = ' target="_blank" rel="noopener noreferrer"'
@@ -67,8 +67,15 @@ def _segment(value: object) -> str:
 def fact_link(field: str, value: str) -> tuple[str, str]:
     """Safe (href, label) for a contact fact, so nothing typed or scraped becomes an arbitrary link."""
     value = value.strip()
+    if field == "phone":
+        digits = re.sub(r"\D", "", value)
+        national = digits[2:] if len(digits) in (12, 13) and digits.startswith("55") else digits
+        if not re.fullmatch(r"[1-9][0-9]{9,10}", national):
+            raise ValueError("Telefone inválido; informe o número brasileiro com DDD.")
+        return "tel:" + ("+" if value.startswith("+") else "") + digits, value
     if field == "email":
-        if not _EMAIL.match(value):
+        local = value.split("@", 1)[0]
+        if not _EMAIL.match(value) or local.startswith(".") or local.endswith(".") or ".." in local:
             raise ValueError("E-mail inválido.")
         return "mailto:" + value, value
     if field == "whatsapp" and not value.lower().startswith("http"):
@@ -173,12 +180,16 @@ def render_site(lead: Mapping[str, object], final: bool = False,
     styles = TEMPLATE_CSS[(segment or "barbearia", layout)]
     services_label = _text(copy["services"])
     since = facts.get("since", [""])[0]
-    eyebrow = " · ".join(part for part in (copy["label"], f"desde {since}" if since.isdigit() else since) if part)
+    since_fact = next((fact for fact in lead["facts"] if isinstance(fact, Mapping)
+                       and fact.get("verified") is True and fact.get("field") == "since"), {})
+    registry_date = "cnpj" in (str(since_fact.get("source", "")) + " " + str(since_fact.get("confidence", ""))).casefold()
+    year_label = (f"CNPJ aberto em {since}" if registry_date else f"desde {since}") if since.isdigit() else since
+    eyebrow = " · ".join(part for part in (copy["label"], year_label) if part)
     eyebrow_html = f'<p class="eyebrow">{_text(eyebrow[:1].upper() + eyebrow[1:])}</p>' if eyebrow else ""
 
     # Every further confirmed finding has its own place; a section with nothing confirmed is left out.
     links = {field: fact_link(field, facts[field][0]) for field in LINK_FIELDS if facts.get(field)}
-    dial = re.sub(r"[^\d+]", "", phones[0]) if phones else ""
+    dial = links["phone"][0][4:] if "phone" in links else ""
     calls = [("Agendar", links["booking"][0])] if "booking" in links else []
     if "whatsapp" in links:
         calls.append(("WhatsApp", links["whatsapp"][0]))
@@ -207,8 +218,12 @@ def render_site(lead: Mapping[str, object], final: bool = False,
         for label, amount in items
     )
 
+    about = facts.get("about", [""])[0]
+    intro = about or copy["intro"]
+    if len(intro) > 240:
+        intro = intro[:240].rsplit(" ", 1)[0] + "…"
     about_html = (f'<section class="about-block" id="sobre"><div class="wrap block-in"><h2>Sobre</h2>'
-                  f'<p class="about-text">{_text(facts["about"][0])}</p></div></section>') if facts.get("about") else ""
+                  f'<p class="about-text">{_text(about)}</p></div></section>') if about and about != intro else ""
 
     map_link = ("https://www.google.com/maps/search/?api=1&query=" + quote_plus(f"{name}, {address}"), "Ver no mapa")
     contact = [("Endereço", f'{safe_address}<br>{_anchor(map_link, "map-link")}')]
@@ -216,7 +231,8 @@ def render_site(lead: Mapping[str, object], final: bool = False,
         contact.append(("Horário", "<br>".join(_text(value) for value in hours)))
     if dial:
         contact.append(("Telefone", _anchor(("tel:" + dial, phones[0]))))
-    contact += [(title, _anchor(links[field])) for field, title in
+    contact += [(title, _anchor((links[field][0], "Conversar pelo WhatsApp") if field == "whatsapp" else
+                               (links[field][0], "Abrir agendamento") if field == "booking" else links[field])) for field, title in
                 (("whatsapp", "WhatsApp"), ("email", "E-mail"), ("booking", "Agendamento")) if field in links]
     social = [_anchor(links[field]) for field in ("instagram", "facebook") if field in links]
     if social:
@@ -239,13 +255,13 @@ def render_site(lead: Mapping[str, object], final: bool = False,
     logo_html = _image(selected["logo"], resolved[selected["logo"]["id"]]) if selected["logo"] else ""
     brand_html = f'{logo_html}<span>{safe_name}</span>'
     cover_html = (f'<div class="hero-visual">{_image(selected["cover"], resolved[selected["cover"]["id"]], cover=True)}</div>'
-                  if selected["cover"] else f'<div class="hero-mark" aria-hidden="true">{_text(name[0])}</div>')
+                  if selected["cover"] else "")
     gallery = [asset for asset in selected["gallery"] if not selected["cover"] or asset["id"] != selected["cover"]["id"]]
     gallery_html = (f'<section class="gallery-block" id="fotos" aria-label="Fotos"><div class="wrap block-in"><h2>Fotos</h2>'
                     f'<div class="gallery">{"".join(_image(asset, resolved[asset["id"]]) for asset in gallery)}</div></div></section>') if gallery else ""
-    hero_class = "hero has-cover" if selected["cover"] else "hero"
+    hero_class = "hero has-cover" if selected["cover"] else "hero no-cover"
     nav_html = "".join(f'<a href="#{target}">{label}</a>' for target, label, shown in (
-        ("sobre", "Sobre", about_html), ("servicos", services_label, True),
+        ("servicos", services_label, True), ("sobre", "Sobre", about_html),
         ("fotos", "Fotos", gallery_html), ("visite", "Contato", True)) if shown)
     return f'''<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8">
@@ -255,14 +271,15 @@ def render_site(lead: Mapping[str, object], final: bool = False,
 <meta name="referrer" content="no-referrer"><link rel="icon" href="data:,">
 <title>{safe_title}</title><style>{BASE_CSS}{styles}{MOBILE_CSS}{palette_css}</style></head>
 <body class="{safe_layout} layout-{safe_layout} segment-{segment or "geral"}">
+<a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
 {banner_html}<div class="page"><header class="top"><div class="wrap top-in"><strong class="brand">{brand_html}</strong>
 <nav aria-label="Seções">{nav_html}</nav>{top_cta_html}</div></header>
-<main><section class="{hero_class}"><div class="wrap hero-in"><div class="hero-copy">{eyebrow_html}<h1>{safe_name}</h1>
-<p class="intro">{_text(copy["intro"])}</p><p class="actions">{cta_html}<a class="hero-link" href="#visite">Como chegar</a></p></div>
+<main id="conteudo" tabindex="-1"><section class="{hero_class}"><div class="wrap hero-in"><div class="hero-copy">{eyebrow_html}<h1>{safe_name}</h1>
+<p class="intro">{_text(intro)}</p><p class="actions">{cta_html}<a class="hero-link" href="#visite">Como chegar</a></p></div>
 {cover_html}</div></section>
 {quick_html}
-{about_html}
 <section class="services-block" id="servicos"><div class="wrap block-in"><h2>{services_label}</h2><div class="services">{service_html}</div></div></section>
+{about_html}
 {gallery_html}
 <section class="visit-block" id="visite"><div class="wrap block-in"><div class="visit-lead"><h2>Contato</h2><p class="actions">{closing_html}</p></div>
 <dl class="visit">{contact_html}</dl></div></section></main>

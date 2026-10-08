@@ -69,7 +69,7 @@ class SiteFactoryTests(unittest.TestCase):
                              'class="btn hero-cta" href="https://booksy.com/pt-br/123_filhos" target="_blank" rel="noopener noreferrer">Agendar</a>',
                              'class="btn alt hero-alt" href="https://wa.me/5511981230142"', 'class="btn top-cta" href="https://booksy.com/pt-br/123_filhos"',
                              'class="btn alt" href="tel:+5511999991234">Ligar</a>', 'href="mailto:contato@exemplo.com.br"',
-                             ">@barbeariaefilhos</a>", ">Facebook</a>", 'href="tel:+5511999991234"', 'href="#sobre">Sobre</a>'):
+                             ">@barbeariaefilhos</a>", ">Facebook</a>", 'href="tel:+5511999991234"'):
                 self.assertIn(expected, output)
         plain = render_site(make_lead())
         self.assertNotIn('id="sobre"', plain)
@@ -79,12 +79,40 @@ class SiteFactoryTests(unittest.TestCase):
         self.assertEqual(fact_link("instagram", "@casa.teste"), ("https://www.instagram.com/casa.teste/", "@casa.teste"))
         self.assertEqual(fact_link("whatsapp", "https://wa.me/5511981230142")[0], "https://wa.me/5511981230142")
         for field, value in (("booking", "javascript:alert(1)"), ("booking", "http://booksy.com/x"), ("instagram", "https://instagram.com.evil.example/x"),
-                             ("facebook", "https://user:pass@facebook.com/x"), ("whatsapp", "123"), ("email", "a@b"), ("booking", "https://x.example/a b")):
+                             ("facebook", "https://user:pass@facebook.com/x"), ("whatsapp", "123"), ("email", "a@b"), ("booking", "https://x.example/a b"),
+                             ("phone", "123"), ("phone", "0011999999999"), ("email", ".abc@example.com"),
+                             ("email", "abc.@example.com"), ("email", "a..b@example.com")):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 fact_link(field, value)
         bad = make_lead()["facts"] + [{"field": "booking", "value": "javascript:alert(1)", "verified": True}]
         with self.assertRaises(ValueError):
             render_site(make_lead(facts=bad))
+        bad_phone = [dict(fact, value="123") if fact["field"] == "phone" and fact["verified"] else fact
+                     for fact in make_lead()["facts"]]
+        with self.assertRaisesRegex(ValueError, "Telefone"):
+            render_site(make_lead(facts=bad_phone))
+
+    def test_presentation_prioritizes_services_and_avoids_repeating_short_bio(self):
+        facts = make_lead()["facts"] + [{"field": "about", "value": "Descrição confirmada da casa.", "verified": True}]
+        output = render_site(make_lead(facts=facts))
+        self.assertEqual(output.count("Descrição confirmada da casa."), 1)
+        self.assertNotIn('id="sobre"', output)
+        self.assertIn('href="#conteudo">Pular para o conteúdo</a>', output)
+        self.assertIn('<main id="conteudo" tabindex="-1">', output)
+        self.assertNotIn('class="hero-mark"', output)
+        facts[-1]["value"] = "Apresentação confirmada com detalhes sobre o estabelecimento. " * 8
+        output = render_site(make_lead(facts=facts))
+        self.assertLess(output.index('id="servicos"'), output.index('id="sobre"'))
+        self.assertLess(output.index('id="sobre"'), output.index('id="visite"'))
+        self.assertIn(facts[-1]["value"].strip(), output)
+
+    def test_registry_date_is_not_presented_as_activity_start(self):
+        import discovery
+        facts = make_lead()["facts"] + [dict(fact, verified=True) for fact in discovery.extra_facts(
+            {"registry": {"cnpj": "00000000000100", "since": "20140312"}})]
+        output = render_site(make_lead(facts=facts, segment="Barbearias"))
+        self.assertIn("Barbearia · CNPJ aberto em 2014", output)
+        self.assertNotIn("Barbearia · desde 2014", output)
 
     def test_research_findings_become_suggestions_for_the_new_places(self):
         import discovery
