@@ -182,6 +182,33 @@ class RegistryTests(unittest.TestCase):
         self.assertNotIn('barbeariasigmas.com', candidate.get('dead_hosts', []))
         self.assertEqual(research_quality.site_assessment(candidate, 'Osasco')['status'], 'possible_site')
 
+    def test_company_registered_twice_at_the_same_door_is_one_seed(self):
+        extra = ('55555555000105,BARBEARIA NAVALHA DE OURO,RUA DAS FLORES,100,,CENTRO,06010000,,20200101\n'
+                 '66666666000106,BARBEARIA NAVALHA DE OURO,RUA DO COMERCIO,9,,CENTRO,06010000,,20210101\n')
+        (Path(self.temp.name) / 'osasco-barbearias.csv').write_text(CSV + extra, encoding='utf-8')
+        registry.load.cache_clear()
+        seeds = [(seed['name'], seed['registry']['cnpj']) for seed in registry.seeds('Osasco', 'Barbearias', limit=9)]
+        # Same name at another address is another unit and stays; the re-registration at the same door does not.
+        self.assertEqual([number for name, number in seeds if name == 'Barbearia Navalha De Ouro'], ['11111111000101', '66666666000106'])
+        # Once the door was researched under one number, the other number of the same door is not offered either.
+        again = [seed['registry']['cnpj'] for seed in registry.seeds('Osasco', 'Barbearias', skip={'55555555000105'}, limit=9)]
+        self.assertNotIn('11111111000101', again)
+        self.assertIn('66666666000106', again)
+
+    def test_scheduled_run_rechecks_expired_inconclusive_results_before_new_ones(self):
+        fresh = self.research(neighborhood='Centro', mentioned=False)
+        self.assertEqual(fresh['results'][0]['site_filter']['status'], 'unresolved')
+        request = {'city': 'Osasco', 'segment': 'Barbearias', 'limit': 1, 'use_registry': True, 'sources': ['web']}
+        with patch('discovery.service_status', return_value={'available': True}), patch.object(self.service, 'ensure_worker'):
+            # Evidence still valid: the day's run goes to a business not researched yet.
+            self.assertNotEqual(self.service.start_scheduled(request)['id'], fresh['id'])
+            stored = self.service.read(fresh['id'])
+            stored['results'][0]['researched_at'] = '2026-01-01T00:00:00+00:00'
+            with server.connect() as db:
+                self.service.save(db, stored)
+            retried = self.service.start_scheduled(request)
+        self.assertEqual((retried['id'], retried['status'], retried.get('retry_mode')), (fresh['id'], 'queued', True))
+
     def test_domain_labels_need_a_distinctive_name(self):
         self.assertEqual(discovery.domain_labels('Barbearia Navalha de Ouro'),
                          ['barbearianavalhadeouro', 'navalhadeouro', 'barbearianavalhaouro', 'navalhaouro'])
@@ -218,6 +245,56 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(saved['status'], 'completed')
         self.assertEqual(saved['added'], 0)
 
+    def test_scheduled_research_waits_while_the_review_queue_is_long(self):
+        request = {'city': 'Osasco', 'segment': 'Barbearias', 'limit': 1, 'use_registry': True, 'sources': ['web']}
+        with server.connect() as db:
+            for index in range(discovery.REVIEW_BACKLOG + 1):
+                lead = server.new_lead(db, {'name': f'Barbearia Fila {index}', 'city': 'Osasco', 'segment': 'Barbearias'})
+                lead['discovery'] = {'at': discovery.timestamp()}
+                server.store_lead(db, lead)
+            # A segment that cannot be sold yet does not hold the barbershop research back.
+            pet = server.new_lead(db, {'name': 'Pet Fila', 'city': 'Osasco', 'segment': 'petshop'})
+            pet['discovery'] = {'at': discovery.timestamp()}
+            server.store_lead(db, pet)
+        self.assertEqual((server.enriched(lead)['awaiting_review'], server.enriched(pet)['awaiting_review']), (True, False))
+        with patch('discovery.service_status', return_value={'available': True}), patch.object(self.service, 'ensure_worker'):
+            self.assertIsNone(self.service.start_scheduled(request))
+            # One click per business shortens the queue: a checked one stops counting.
+            with server.connect() as db:
+                lead['website_state'] = 'not_found'
+                server.store_lead(db, lead)
+            started = self.service.start_scheduled(request)
+        self.assertEqual((started['status'], started['scheduled']), ('queued', True))
+
+    def test_scheduled_research_stops_for_a_week_when_the_sources_run_out(self):
+        request = {'city': 'Osasco', 'segment': 'Barbearias', 'limit': 1, 'use_registry': True, 'sources': ['web']}
+        with patch('registry.seeds', return_value=[]), patch('discovery.listing_seeds', return_value=[]), \
+             patch('discovery.service_status', return_value={'available': True}), patch.object(self.service, 'ensure_worker'), \
+             patch('discovery.search', return_value=[]) as search:
+            job = self.service.start_scheduled(request)
+            self.service.run(job, threading.Event())
+            done = self.service.read(job['id'])
+            self.assertEqual((done['sources_exhausted'], done['results'], search.call_count), (True, [], 0))
+            self.assertEqual(sum('esgotadas' in warning for warning in done['warnings']), 1)
+            self.assertFalse(any('Nenhum negócio' in warning for warning in done['warnings']))
+            self.assertIsNone(self.service.start_scheduled(request))
+            # Another city is another set of sources, and after a week the same one is tried again.
+            self.assertIsNotNone(self.service.start_scheduled({**request, 'city': 'Barueri'}))
+            for stored in self.service.jobs(full=True):
+                if stored['id'] != job['id']:
+                    with server.connect() as db:
+                        db.execute('DELETE FROM discovery_jobs WHERE id=?', (stored['id'],))
+            done['created_at'] = '2026-01-01T00:00:00+00:00'
+            with server.connect() as db:
+                self.service.save(db, done)
+            self.assertIsNotNone(self.service.start_scheduled(request))
+
+    def test_segment_without_previews_is_researched_but_not_registered_automatically(self):
+        saved = self.research(segment='petshop')
+        self.assertEqual((saved['auto_import'], saved['added'], len(saved['results'])), (False, 0, 1))
+        self.assertEqual(sum('fora do piloto' in warning for warning in saved['warnings']), 1)
+        with server.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM leads').fetchone()[0], 0)
 
 if __name__ == '__main__':
     unittest.main()

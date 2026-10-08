@@ -156,6 +156,110 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(discovery.head_office('05506560000217'), '05506560000136')
         self.assertEqual(discovery.head_office('05506560000136'), '05506560000136')
 
+    def test_operator_can_correct_the_name_and_confirm_a_profile_menu_at_once(self):
+        with server.connect() as db:
+            lead = server.new_lead(db, {'name': 'Brunos Unidade Osasco', 'city': 'Osasco'})
+            other = server.new_lead(db, {'name': 'Barbearia Vizinha', 'city': 'Osasco'})
+            lead['facts'] = [{'id': 'n1', 'field': 'name', 'value': 'Brunos Unidade Osasco', 'source': PROFILE, 'verified': True, 'at': server.now()}] + [
+                {'id': f's{i}', 'field': 'services', 'value': value, 'source': PROFILE, 'verified': False, 'at': server.now(), 'confidence': confidence}
+                for i, (value, confidence) in enumerate([('Corte', 'cardápio do perfil; conferir'), ('Barba', 'cardápio do perfil; conferir'), ('Manicure', 'trecho indexado')])]
+            server.store_lead(db, lead)
+        with self.assertRaisesRegex(ValueError, 'já está cadastrado'):
+            self.act(lead['id'], 'rename', name=other['name'])
+        self.act(lead['id'], 'rename', name="  Bruno's   Barbearia ")
+        self.act(lead['id'], 'confirm-menu')
+        with server.connect() as db:
+            saved = server.get_lead(db, lead['id'])
+        self.assertEqual(saved['name'], "Bruno's Barbearia")
+        # The old confirmation was about the old spelling; the menu confirmation leaves the snippet guess pending.
+        self.assertEqual([(f['id'], f['value'], f['verified']) for f in saved['facts']],
+                         [('n1', "Bruno's Barbearia", False), ('s0', 'Corte', True), ('s1', 'Barba', True), ('s2', 'Manicure', False)])
+        with self.assertRaisesRegex(ValueError, 'Não há serviços'):
+            self.act(lead['id'], 'confirm-menu')
+
+    def test_customer_portal_shows_the_phone_the_way_people_write_it(self):
+        import commerce
+        self.assertEqual(commerce.pretty_phone('5511988887777'), '(11) 98888-7777')
+        self.assertEqual(commerce.pretty_phone('1133334444'), '(11) 3333-4444')
+        self.assertEqual(commerce.pretty_phone('ramal 12'), 'ramal 12')
+        path = server.COMMERCE.intake({'name': 'Barbearia do Portal', 'person': 'Cliente Teste', 'phone': '11 98888-7777',
+                                       'address': 'Rua de Teste, 100', 'services': 'Corte', 'consent': True, 'no_site': True})['path']
+        page = commerce.portal_page(server.COMMERCE, path.removeprefix('/cliente/'))
+        self.assertIn('(11) 98888-7777', page)
+        self.assertNotIn('5511988887777', page)
+
+    def test_profile_states_more_about_the_business_than_contact_data(self):
+        node = dict(STRUCTURED, description='Barbearia tradicional desde 2015.', logo='https://cdn.example/logo.png',
+                    geo={'latitude': -23.53, 'longitude': -46.79}, paymentAccepted=['Pix', 'Cash', 'Credit Card'], priceRange='BRL 25 - 199.89',
+                    employee=[{'name': 'Fulano'}, {'name': 'Beltrano'}],
+                    sameAs=['https://augustobarbeiro.com', 'https://m.facebook.com/?_rdr', 'https://www.instagram.com/_augustobarbeiro/'])
+        page = '<html><head><title>Augusto Barbeiro - Osasco</title><script type="application/ld+json">' + json.dumps(node) + '</script></head><body>Augusto Barbeiro em Osasco.</body></html>'
+        _, _, details, reason = discovery.extract_public_page(page, PROFILE, NAME, 'Osasco')
+        found = {detail['kind']: detail['value'] for detail in details}
+        self.assertEqual(reason, '')
+        self.assertEqual({kind: found.get(kind) for kind in ('description', 'logo', 'location', 'payment', 'price_range', 'team', 'cep', 'instagram')},
+                         {'description': 'Barbearia tradicional desde 2015.', 'logo': 'https://cdn.example/logo.png', 'location': '-23.53, -46.79',
+                          'payment': 'Pix, dinheiro, cartão de crédito', 'price_range': 'R$ 25 a 199,89', 'team': '2 profissionais', 'cep': '06112-010',
+                          'instagram': 'https://www.instagram.com/_augustobarbeiro/'})
+        # The platform's placeholder address and the people's names are not collected.
+        self.assertNotIn('facebook', found)
+        self.assertNotIn('Fulano', json.dumps(details))
+
+    def test_postcode_gives_the_district_and_flags_another_city(self):
+        from unittest.mock import patch
+        candidate = {'facts': [{'field': 'address', 'value': 'Avenida Horácio Lafer, 991, Osasco, São Paulo, 06112-010'}], 'details': []}
+        with patch('discovery.cep_lookup', return_value={'district': 'Jardim das Flores', 'city': 'Osasco', 'uf': 'SP'}) as lookup:
+            discovery.DiscoveryService.locate(candidate, 'Osasco')
+            discovery.DiscoveryService.locate(candidate, 'Osasco')
+        lookup.assert_called_once_with('06112-010')
+        self.assertEqual(candidate['details'][0]['value'], 'Jardim das Flores (Osasco/SP)')
+        self.assertNotIn('page_notes', candidate)
+        other = {'facts': [{'field': 'address', 'value': 'Rua A, 10, 01310-100'}], 'details': []}
+        with patch('discovery.cep_lookup', return_value={'district': 'Bela Vista', 'city': 'São Paulo', 'uf': 'SP'}):
+            discovery.DiscoveryService.locate(other, 'Osasco')
+        self.assertIn('pertence a São Paulo/SP', other['page_notes'][0]['reason'])
+        with patch('discovery.cep_lookup', side_effect=OSError('down')):
+            discovery.DiscoveryService.locate({'facts': [{'field': 'address', 'value': 'Rua A, 10, 01310-100'}], 'details': []}, 'Osasco')
+
+    def test_form_takes_hours_and_role_and_a_repeat_submission_keeps_one_request(self):
+        form = {'name': 'Barbearia Repetida', 'person': 'Cliente Teste', 'phone': '11 98888-7777', 'address': 'Rua de Teste, 100',
+                'services': 'Corte', 'hours': 'Terça a sábado, 9h às 19h', 'role': 'Gerente', 'consent': True, 'no_site': True}
+        server.COMMERCE.intake(dict(form))
+        # Sent again: no second registration and no link for whoever typed the name and the phone; the panel shows the request.
+        with self.assertRaisesRegex(ValueError, 'Já recebemos este pedido'):
+            server.COMMERCE.intake({**form, 'name': ' barbearia  repetida ', 'role': 'Dono do mundo'})
+        with server.connect() as db:
+            leads = [json.loads(row['data']) for row in db.execute('SELECT data FROM leads')]
+            self.assertEqual(db.execute('SELECT COUNT(DISTINCT lead_id), COUNT(*) FROM commerce_portals').fetchone()[:2], (1, 1))
+        self.assertEqual(len(leads), 1)
+        self.assertTrue(leads[0]['intake']['resent_at'])
+        # The operator's new link answers it.
+        server.COMMERCE.portal(leads[0]['id'])
+        with server.connect() as db:
+            self.assertNotIn('resent_at', server.get_lead(db, leads[0]['id'])['intake'])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM commerce_portals').fetchone()[0], 2)
+        self.assertEqual((leads[0]['intake']['role'], leads[0]['notes']), ('Gerente', 'Pedido pelo formulário por Cliente Teste (Gerente).'))
+        self.assertIn(('hours', 'Terça a sábado, 9h às 19h', False), [(f['field'], f['value'], f['verified']) for f in leads[0]['facts']])
+        # Another person's phone with the same shop name is still refused, as before.
+        with self.assertRaisesRegex(ValueError, 'já está cadastrado'):
+            server.COMMERCE.intake({**form, 'phone': '11 97777-6666'})
+        import commerce
+        page = commerce.intake_page('token')
+        self.assertIn('name="hours"', page)
+        self.assertIn('<option>Gerente</option>', page)
+
+    def test_street_titles_do_not_split_one_address_in_two(self):
+        pairs = [('R. Profª José Azevedo Minhoto, 196 - Km 18', 'Rua Prof Jose Azevedo Minhoto 196 KM18'),
+                 ('Avenida General Pedro Pinho, 832', 'Av Gen Pedro Pinho, 832 - Pestana'),
+                 ('Rua Doutor Mariano, 50', 'R. Dra. Mariano, 50')]
+        for first, second in pairs:
+            with self.subTest(first=first):
+                self.assertEqual(research_quality._street_key(first), research_quality._street_key(second))
+        self.assertNotEqual(research_quality._street_key('Rua General, 10'), research_quality._street_key('Rua Coronel, 10'))
+        # A street with the title and one without it can be two streets of the same city.
+        self.assertNotEqual(research_quality._street_key('Rua Padre João, 50'), research_quality._street_key('Rua João, 50'))
+        self.assertNotEqual(research_quality._street_key('Rua Doutor Mariano, 50'), research_quality._street_key('Rua Doutor Mariano, 52'))
+
 
 if __name__ == '__main__':
     unittest.main()

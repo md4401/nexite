@@ -50,7 +50,7 @@ Uma instalação remota deve ficar atrás de um proxy reverso com TLS. Mantenha 
 
 O HTTPS termina no proxy; a aplicação não configura certificados, DNS, firewall nem autenticação do proxy. O operador da instalação é responsável por manter esses controles e o processo da aplicação ativos.
 
-O painel usa HTTP Basic com o usuário em `VITRINE_OPERATOR_USERNAME` (padrão `admin`) e a senha em `VITRINE_OPERATOR_PASSWORD`. Configure a autenticação adicional do proxy e controles de acesso da rede conforme a operação exigir.
+O painel usa HTTP Basic com o usuário em `VITRINE_OPERATOR_USERNAME` (padrão `admin`) e a senha em `VITRINE_OPERATOR_PASSWORD`. Para dar acesso a mais pessoas sem dividir a mesma senha, preencha `VITRINE_OPERATORS` com pares `nome:senha` separados por vírgula (por exemplo `ana:senha-da-ana-123456, bia:senha-da-bia-123456`); cada senha precisa de pelo menos 16 caracteres e não pode conter vírgula, e um par com senha menor é ignorado. Cada confirmação fica registrada com o nome de quem entrou. Para tirar o acesso de alguém, apague o par e publique de novo. Vinte senhas erradas do mesmo endereço em um minuto bloqueiam esse endereço por um minuto em todo o serviço. Configure a autenticação adicional do proxy e controles de acesso da rede conforme a operação exigir.
 
 ## Formulário, WhatsApp e pagamento
 
@@ -90,3 +90,10 @@ Para restaurar, pare o servidor primeiro. O destino também precisa ainda não e
 ```
 
 Depois de conferir a restauração, mova o banco escolhido para o caminho de operação com o servidor parado. A ferramenta não renomeia o banco ativo nem decide qual cópia deve ser usada.
+
+## Cópia externa e restauração
+
+- O workflow `backup.yml` exporta todas as tabelas em JSON todos os dias como artefato privado do repositório por 30 dias. O mesmo workflow confere se a produção responde e se o ciclo automático rodou nas últimas 13 horas; quando não, a execução falha e o GitHub avisa por e-mail. Ele lê o banco com a URL guardada no segredo `NEXITE_DATABASE_URL` do GitHub.
+- **A URL do banco existe em dois lugares:** nas variáveis privadas da Vercel e nesse segredo do GitHub. Ao trocar a senha da role `nexite_app`, atualize os dois; se só a Vercel for atualizada, a cópia semanal falha.
+- Para exercitar a restauração sem tocar na produção: baixe o artefato (`gh run download <execução> -D copia`) e rode `python tools/restore_check.py --backup copia/<pasta>`. A ferramenta reconstrói a cópia num banco temporário e lê os dados pelo próprio aplicativo. Exercitado em 8 de outubro de 2026 com a primeira cópia: 13 tabelas, 19 cadastros e 16 pesquisas legíveis.
+- O artefato contém telefones de quem preencheu o formulário. Quem tem acesso ao repositório tem acesso à cópia.

@@ -345,7 +345,7 @@ Problemas que não estavam nas tabelas anteriores. Cada um foi observado em prod
 | O bloqueio por senhas erradas vale por instância do servidor, não para o serviço todo. | Contar as tentativas na tabela de limites já usada pelo formulário. | **Parcial.** |
 | A URL do banco agora existe em dois lugares (hospedagem e GitHub); trocar a senha exige atualizar os dois. | Registrar os dois locais no guia de operação e trocar em conjunto. | **Não documentado.** |
 | A cópia semanal contém telefones de quem preencheu o formulário e fica 30 dias como artefato do repositório. | Definir quem acessa o repositório e o prazo de retenção; exercitar a restauração num banco separado. | **Parcial.** A cópia existe; acesso, prazo e restauração não foram definidos. |
-| O endereço público é um domínio emprestado de outro projeto (`agendaiclinica.com`), visível ao cliente no formulário e nas prévias. | Registrar um domínio da Nexite antes do piloto e trocar endereço público, worker e alias. | **Não.** |
+| O endereço público `agendaiclinica.com` veio de outro projeto e aparece para o cliente no formulário e nas prévias. | Decisão do responsável em 8 de outubro de 2026: `agendaiclinica.com` é o domínio da operação. Nada a trocar em endereço público, worker ou alias. | **Sim, decidido.** O nome não remete a sites para barbearias; isso fica como escolha comercial, não como pendência técnica. |
 | O modelo padrão da leitura por modelo foi fixado em uma versão anterior à atual. | Conferir o modelo disponível na conta antes de ativar a chave; a variável `NEXITE_LLM_MODEL` escolhe outro. | **Parcial.** Configurável; não validado. |
 
 ### Cliente e site
@@ -373,13 +373,54 @@ Nenhum dos 27 pontos acima foi corrigido; estão apenas registrados. Ordem suger
 8. **Senha única, sem registro de quem confirmou cada dado.**
 9. **URL do banco em dois lugares** (Vercel e GitHub): trocar a senha exige atualizar os dois.
 10. **Cópia semanal com telefones de clientes e nunca restaurada em teste.**
-11. **Domínio emprestado visível ao cliente.**
+11. ~~Domínio emprestado visível ao cliente.~~ Decidido: `agendaiclinica.com` é o domínio da operação.
 12. **Sem aviso fora do painel para pedido do formulário.**
 13. **Serviços do cardápio confirmados um a um.**
 14. **Regra que proíbe links externos no site** impede botão de agendamento e mapa: decisão do responsável.
 15. **Pet shops importados não chegam à prévia.**
 
 O agendamento horário do GitHub disparou uma única vez em cerca de nove horas e meia (conferido às 10:59 UTC de 8 de outubro); as quatro chamadas diárias da Vercel seguem sendo a garantia.
+
+### Estado dos pontos adicionais após as duas primeiras levas
+
+Publicado em 8 de outubro de 2026 (commits `de1f015` e seguinte). Estes estados substituem os das três tabelas acima para as linhas citadas.
+
+| Ponto | Estado |
+|---|---|
+| Nome exibido ruim e sem como renomear | **Sim.** Botão "Corrigir nome"; a confirmação do nome volta a ficar pendente. |
+| Mesmo nome fantasia com CNPJs diferentes | **Sim para o mesmo endereço.** Registros repetidos na mesma porta viram uma semente; a porta já pesquisada não volta sob o outro CNPJ. Endereços diferentes continuam como unidades separadas. |
+| Serviços do cardápio confirmados um a um | **Sim.** "Conferi o perfil" confirma de uma vez os serviços do perfil mantido pelo negócio. |
+| Listagem que passa a vir vazia | **Sim.** A pesquisa registra um aviso quando a primeira página de uma listagem não traz nenhuma entrada. |
+| Fontes de partida finitas | **Parcial.** O funil mostra quantos negócios do cadastro restam, e a pesquisa agendada repesquisa primeiro os inconclusivos cuja evidência venceu. Cidades vizinhas e contador das listagens não existem. |
+| Extrato do cadastro vencido | **Sim.** O funil mostra o mês da base e avisa quando passa de dois meses. |
+| Negócio só com redes sociais sem serviços | **Parcial.** O cartão diz o que falta para a prévia; o portal ainda não pede os dados ao responsável. |
+| Pet shops importados não chegam à prévia | **Parcial.** O cartão avisa que o segmento é só pesquisa. |
+| Telefone sem formatação no portal | **Sim.** |
+| Cópia semanal nunca restaurada | **Sim para o exercício.** `tools/restore_check.py` reconstruiu a primeira cópia real num banco temporário. Prazo de retenção e acesso continuam sem definição. |
+| URL do banco em dois lugares | **Sim, documentado** em `OPERACAO.md`. |
+| Resposta do painel passa do limite por volta de 650 cadastros | **Sim.** A lista vai resumida e o cadastro aberto é lido por inteiro em `/api/leads/<id>`. Numa cópia do banco local, 14 cadastros caíram de 92 KB para 22 KB; o limite passa para cerca de 2.000 cadastros. Paginar a lista continua sem fazer. |
+| Um único usuário e senha | **Sim para usuários nomeados.** `VITRINE_OPERATORS` aceita pares `nome:senha`; cada confirmação já guarda o nome de quem entrou. Nenhuma pessoa adicional foi configurada na hospedagem, e segundo fator não existe. |
+| Bloqueio de senhas erradas por instância | **Sim.** As tentativas erradas são contadas no banco; a senha certa também é recusada enquanto o endereço estiver bloqueado, em qualquer instância. Testado com banco local, não na hospedagem. |
+
+## Pontos encontrados na produção em 8 de outubro de 2026 (noite)
+
+Medidos no banco, nos registros de erro e nas execuções automáticas. Naquele momento havia 24 cadastros reais: 2 com algum dado confirmado, 25 de 27 (com os exemplos) sem conferência de site, 1 prévia, nenhuma proposta, nenhum pedido pelo formulário e nenhuma autorização de contato. **O gargalo deixou de ser a pesquisa e passou a ser a conferência e o contato.**
+
+| Problemas/pontos fracos | Soluções | A solução já foi implementada? |
+|---|---|---|
+| A pesquisa produz mais do que é conferido; cada lote aumenta a fila parada. | Pausar a pesquisa agendada enquanto mais de 10 cadastros pesquisados aguardam a conferência de presença digital; dar ao operador uma fila que abre um cadastro por vez. | **Sim.** A pesquisa agendada espera, o funil mostra o motivo e a tela de oportunidades tem "Conferir fila" e "Próximo da fila". Conferido no navegador em banco local, não na hospedagem. |
+| Não há caminho até o dono do negócio: formulário sem visitas, pesquisados sem autorização de contato e 15 de 27 sem telefone. | Lista de ligação com os que têm telefone, ordenada por sinais, com roteiro e registro do resultado, levando o interessado ao formulário. | **Não.** Depende de o responsável escolher o canal de captação. |
+| 7 de 27 cadastros eram pet shops, que não chegam à prévia. | Não cadastrar automaticamente segmentos sem prévia; os resultados ficam na pesquisa e o operador importa se quiser. | **Sim.** Os 7 já cadastrados continuam lá; não contam para a fila de conferência. |
+| As fontes de partida de Osasco são finitas (cerca de 130 barbearias); esgotadas, o lote agendado caía na busca por palavras, que quase não rende. | Quando cadastro oficial e listagens não trazem nada novo, o lote agendado termina sem buscar, o funil avisa e a pesquisa volta a tentar em 7 dias. | **Sim.** A próxima cidade é decisão do responsável. No ritmo padrão (5 por dia) as fontes duram cerca de um mês, não uma semana como estimado antes. |
+| Cada ação no painel recarregava tudo: 12 pesquisas inteiras e todos os cadastros, cerca de 1,3 MB lidos do banco por clique. | A resposta de cada confirmação já traz o cadastro salvo; o painel troca só esse cadastro e recarrega o restante na próxima troca de página. | **Sim.** Confirmações, conferência de site, correção de nome e edição trocam só o cadastro; as pesquisas guardadas só são lidas na tela de busca. |
+| Uma pesquisa guardada chegou a 311 KB. | — | **Não, de propósito.** Medido em produção: 69% do tamanho são os resultados, 16% os candidatos e só 12% o cache de consultas. Apagar o cache não resolveria; a redução real é guardar o resumo de cada pesquisa em separado. |
+| Uma falha podia custar até 7 dias de dados: o banco guarda 6 horas de histórico e a cópia externa era semanal. | Cópia diária. | **Sim.** |
+| Ninguém era avisado se a produção parasse: a hospedagem guarda 1 hora de registros. | O workflow diário falha quando a produção não responde ou o ciclo automático não roda há mais de 13 horas; o GitHub avisa por e-mail em falha. | **Sim.** Depende de as notificações de Actions estarem ligadas na conta do GitHub. |
+| O painel não tinha teste automático; as auditorias de navegador existiam, mas não rodavam no GitHub. | Rodar as auditorias no workflow de testes. | **Sim.** As três auditorias rodam a cada publicação; quatro pontos dos próprios testes estavam defasados e foram corrigidos. |
+| As duas sessões de trabalho se afastaram: a pasta local ficou atrás do publicado, com dezenas de arquivos alterados e não publicados. | Guardar o trabalho local num ramo, juntar com o publicado e rodar os testes. | **Não.** Aguarda autorização do responsável, porque o trabalho é da outra sessão. |
+| Login simples: senhas em texto na hospedagem, retirada de acesso exige nova publicação, bloqueio por endereço. | Manter até cerca de três pessoas; acima disso, colocar o painel atrás de um serviço de acesso pronto. | **Não é preciso agora.** |
+| A regra de títulos de rua tratava "Rua Padre João, 50" e "Rua João, 50" como o mesmo endereço. | Igualar só as grafias do mesmo título (Prof/Profª/Professor); título ausente não é presumido. | **Sim.** Substitui a ideia inicial de comparar CEP, que criaria divergências falsas entre fontes com CEP genérico. |
+| Reenviar o formulário entregava um novo link a quem soubesse nome e telefone do negócio. | No reenvio, responder que o pedido já foi recebido, marcar o cadastro como "Pediu novo link" e deixar o operador gerar o link. | **Sim.** |
 
 ## Referências externas conferidas nesta atualização
 

@@ -1,4 +1,4 @@
-let searchJob = null, searchTimer = null, completedRefresh = '', searchStatusJobId = '', searchStatusFilter = 'all';
+let searchJob = null, searchTimer = null, searchStatusJobId = '', searchStatusFilter = 'all';
 const sourceLabels = {web:'Internet',instagram:'Instagram',facebook:'Facebook',maps:'Google Maps'};
 const jobLabels = {queued:'Na fila',running:'Pesquisando',completed:'Concluída',empty:'Sem resultados',failed:'Falhou',cancelled:'Cancelada',interrupted:'Interrompida'};
 const siteVerdictLabels = {with_site:'Site próprio identificado',possible_site:'Possível site próprio',no_site_found:'Nenhum site identificado',unresolved:'Inconclusivo'};
@@ -71,8 +71,14 @@ function extendedFindings(info) {
 
 function researchFunnel(f) {
   if(!f||!f.researched)return '';
+  const tick=state.commerce?.config?.last_tick_at, hours=tick?(Date.now()-new Date(tick))/36e5:null;
+  const worker=state.integrations?.hosting?`<p class="${hours===null||hours>8?'notice':'field-help'}">${hours===null?'O ciclo automático ainda não registrou nenhuma execução.':`Último ciclo automático: ${date(tick)}.${hours>8?' Mais de 8 horas sem execução: confira os agendamentos; buscas com o painel fechado ficam paradas.':''}`}</p>`:'';
+  const effort=Number.isInteger(f.queries)?`<p class="field-help">Nas últimas pesquisas: ${f.queries} consultas, ${f.pages} páginas lidas, ${f.refused} leituras recusadas ou falhas.</p>`:'';
   const steps=[['pesquisados',f.researched],['identidade conferida',f.identity],['sem site',f.eligible],['importados',f.imported],['com dado confirmado',f.confirmed],['com prévia',f.preview]];
-  return `<section class="panel"><div class="panel-title"><h2>Funil das últimas pesquisas</h2></div><div class="disclosure-body"><p>${steps.map(([label,n])=>`<strong>${n}</strong> ${label}`).join(' → ')}</p>${f.reviewed?`<p class="field-help">Presença digital conferida por você em ${f.reviewed} cadastros pesquisados; ${f.had_site} já tinham site (erro da pesquisa).</p>`:''}${f.researched>=10&&!f.imported?'<p class="notice">Nenhum negócio importado nas últimas pesquisas. Confira as fontes e a regra de identidade.</p>':''}</div></section>`;
+  const left=Number.isInteger(f.registry_left)?`<p class="field-help">${f.registry_left===0?'O cadastro oficial desta cidade e segmento se esgotou; os próximos lotes usam listagens e busca por palavras.':`Restam ${f.registry_left} negócios do cadastro oficial para pesquisar.`}${(m=>{if(!m)return '';const [y,mo]=m.split('-').map(Number),now=new Date(),age=(now.getFullYear()-y)*12+now.getMonth()+1-mo;return ` Extrato da base de ${esc(m)}${age>2?' — com mais de dois meses; rode o workflow de extrato para atualizar':''}.`;})(f.registry_month)}</p>`:'';
+  const review=f.review_waiting>f.review_limit?`<p class="notice">Pesquisa agendada em pausa: ${f.review_waiting} cadastros aguardam a sua conferência de presença digital (o limite é ${f.review_limit}). Confira ou arquive em <a href="#leads">Oportunidades → Conferir fila</a>.</p>`:'';
+  const exhausted=f.sources_exhausted?'<p class="notice">Fontes de partida esgotadas para esta cidade e segmento. A pesquisa agendada volta a tentar em 7 dias; para continuar antes, mude a cidade nas configurações.</p>':'';
+  return `<section class="panel"><div class="panel-title"><h2>Funil das últimas pesquisas</h2></div><div class="disclosure-body"><p>${steps.map(([label,n])=>`<strong>${n}</strong> ${label}`).join(' → ')}</p>${f.reviewed?`<p class="field-help">Presença digital conferida por você em ${f.reviewed} cadastros pesquisados; ${f.had_site} já tinham site (erro da pesquisa).</p>`:''}${f.researched>=10&&!f.imported?'<p class="notice">Nenhum negócio importado nas últimas pesquisas. Confira as fontes e a regra de identidade.</p>':''}${effort}${left}${review}${exhausted}${worker}</div></section>`;
 }
 
 function discoveryPage() {
@@ -119,9 +125,54 @@ function renderCandidateResult(result,index,job,running) {
     <p class="field-help"><strong>Próxima ação:</strong> ${esc(candidateNextAction(result,verdict))}</p>
     ${identityConfidence||siteConfidence?`<p class="field-help">Confiança ${identityConfidence?`da identidade: ${identityConfidence}`:''}${identityConfidence&&siteConfidence?' · ':''}${siteConfidence?`da verificação de site: ${siteConfidence}`:''}</p>`:''}
     <div class="result-source-tags">${sourceTags.map(source=>`<span class="tag">${esc(sourceLabels[source]||source)}</span>`).join('')}${mapsUrl?`<a href="${esc(mapsUrl)}" target="_blank" rel="noopener noreferrer">Ver no Google Maps ↗</a>`:''}</div>
-    <p class="field-help">${facts.length} sugestões de informações. Confira a identidade e a unidade antes de usar.</p>${renderCandidateEvidence(result)}${extendedFindings(result)}
+    <p class="field-help">${facts.length} sugestões de informações. Confira a identidade e a unidade antes de usar.</p>${(missing=>eligible&&missing.length?`<p class="field-help"><strong>Falta para a prévia:</strong> nenhuma fonte trouxe ${missing.join(' nem ')}. Peça ao responsável ou cadastre manualmente.</p>`:'')([['services','serviços'],['address','endereço']].filter(([field])=>!facts.some(f=>f.field===field)).map(([,label])=>label))}${/barb/i.test(job.segment)?'':'<p class="field-help">Segmento fora do piloto: a pesquisa funciona, mas prévia, formulário e venda só atendem barbearias.</p>'}${renderCandidateEvidence(result)}${extendedFindings(result)}
     ${sources.length?`<details class="result-sources"><summary>Fontes encontradas (${sources.length})</summary>${sources.map(renderSource).join('')}</details>`:''}
     <div class="result-actions">${result.lead_id?`<button class="button" data-action="detail" data-id="${esc(result.lead_id)}">Conferir no painel ${icon('arrow')}</button>`:eligible?`<button class="button" data-action="search-import" data-id="${esc(job.id)}" data-index="${index}" ${running?'disabled':''}>Adicionar oportunidade</button>`:`<span class="field-help">Não elegível para importação automática.</span>`}<span class="tag research">${esc(verdict.label)}</span></div></article>`;
+}
+
+// One row per business: what the research collected and what is still missing for a site.
+const collectedFields=[['address','Endereço'],['phone','Telefone'],['hours','Horário'],['services','Serviços']];
+function collectedRow(result) {
+  const facts=Array.isArray(result.facts)?result.facts:[], details=Array.isArray(result.details)?result.details:[], sources=Array.isArray(result.sources)?result.sources:[];
+  // The registry phone may be the accountant's: a number the business published itself comes first.
+  const own=f=>f.confidence==='cadastro oficial (CNPJ)'?1:0;
+  const values=field=>[...new Set([...facts].sort((a,b)=>own(a)-own(b)).filter(f=>f.field===field).map(f=>String(f.value).trim()).filter(Boolean))];
+  const kinds=kind=>details.filter(d=>d.kind===kind);
+  const cells=collectedFields.map(([field])=>{
+    const found=values(field);
+    if(!found.length)return null;
+    if(field==='services')return `${found.length}: ${found.slice(0,4).join(', ')}${found.length>4?'…':''}`;
+    const first=field==='phone'?found[0].replace(/^\+?55(?=\d{10,11}$)/,'').replace(/^(\d{2})(\d{4,5})(\d{4})$/,'($1) $2-$3'):found[0];
+    return (first.length>90?first.slice(0,90)+'…':first)+(found.length>1?` (+${found.length-1} ${found.length===2?'variação':'variações'})`:'');
+  });
+  const extras=[];
+  const registry=result.registry||{};
+  if(registry.cnpj)extras.push(`CNPJ ${registry.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,'$1.$2.$3/$4-$5')}${registry.since?` desde ${registry.since.slice(0,4)}`:''}`);
+  const rating=kinds('rating')[0]; if(rating)extras.push(`Nota ${rating.value}`);
+  if(kinds('price').length)extras.push(`${kinds('price').length} preços`);
+  if(kinds('image').length)extras.push(`${kinds('image').length} imagens`);
+  if(kinds('email').length)extras.push('e-mail');
+  if(kinds('whatsapp').length)extras.push('link de WhatsApp');
+  if(kinds('booking').length)extras.push('agendamento online');
+  const one=(kind,label)=>{const found=kinds(kind)[0]; if(found)extras.push(label(found.value));};
+  one('district',value=>`bairro ${value}`); one('team',value=>value); one('payment',value=>`pagamento: ${value.slice(0,40)}`);
+  one('price_range',value=>`faixa de preço ${value}`); one('description',()=> 'apresentação'); one('logo',()=> 'logo'); one('location',()=> 'ponto no mapa');
+  one('instagram',value=>`Instagram @${value.replace(/\/+$/,'').split('/').pop()}`); one('facebook',()=> 'página no Facebook');
+  const networks=[...new Set(sources.map(s=>s.source).filter(s=>s==='instagram'||s==='facebook'))].map(s=>sourceLabels[s]||s);
+  if(networks.length)extras.push(networks.join(' e '));
+  const missing=collectedFields.filter((_,index)=>!cells[index]).map(([,label])=>label.toLowerCase());
+  if(!kinds('image').length)missing.push('fotos');
+  if(!kinds('logo').length)missing.push('logo');
+  if(!kinds('instagram').length&&!kinds('facebook').length&&!sources.some(s=>s.source==='instagram'||s.source==='facebook'))missing.push('redes sociais');
+  return {cells,extras,missing};
+}
+function renderCollectedTable(results) {
+  if(!results.length)return '';
+  const rows=results.map(result=>{
+    const {cells,extras,missing}=collectedRow(result);
+    return `<tr><td><strong>${esc(result.name||'Negócio sem nome')}</strong><small>${esc(siteVerdict(result).label)}${result.lead_id?' · importado':''}</small></td>${cells.map(cell=>`<td>${cell?esc(cell):'<span class="muted">falta</span>'}</td>`).join('')}<td>${extras.length?esc(extras.join(' · ')):'<span class="muted">nada além do básico</span>'}</td><td>${missing.length?esc(missing.join(', ')):'nada essencial'}</td></tr>`;
+  }).join('');
+  return `<details class="panel quiet-details" open><summary>Informações coletadas e informações que faltam (${results.length})</summary><div class="button-row"><button class="text-button" data-action="search-copy-table">Copiar tabela para planilha</button></div><div class="table-wrap"><table><thead><tr><th>Negócio</th>${collectedFields.map(([,label])=>`<th>${label}</th>`).join('')}<th>Também coletado</th><th>Falta</th></tr></thead><tbody>${rows}</tbody></table></div><p class="field-help">Tudo aqui é sugestão da pesquisa até você confirmar no cadastro. "Falta" lista o que nenhuma fonte trouxe.</p></details>`;
 }
 
 function renderSearchJob(job) {
@@ -131,7 +182,7 @@ function renderSearchJob(job) {
   const counts=Object.fromEntries(Object.keys(siteVerdictLabels).map(status=>[status,results.filter(result=>siteVerdict(result).status===status).length]));
   const visible=results.map((result,index)=>({result,index})).filter(({result})=>searchStatusFilter==='all'||siteVerdict(result).status===searchStatusFilter);
   const filters=[['all','Todos',results.length],...Object.entries(siteVerdictLabels).map(([status,label])=>[status,label,counts[status]])];
-  return `<section class="panel search-progress" data-job-id="${esc(job.id)}"><div class="panel-title"><div><h2>${esc(job.phase||'Pesquisa')}</h2><p>${esc(job.segment||'')} · ${esc(job.city||'')} · ${job.queries||0} consultas · ${job.pages_read||0} páginas lidas · ${job.retries||0} novas tentativas</p></div><div class="button-row"><span class="tag ${job.status==='completed'?'ready':''}">${jobLabels[job.status]||esc(job.status)}</span>${running?`<button class="text-button" data-action="search-cancel" data-id="${esc(job.id)}">Cancelar busca</button>`:['failed','cancelled','interrupted'].includes(job.status)||canRetry?`<button class="text-button" data-action="search-resume" data-id="${esc(job.id)}">${canRetry?'Retomar inconclusivos':'Retomar pesquisa'}</button>`:''}</div></div><div class="progress-track" role="progressbar" aria-label="Progresso da pesquisa" aria-valuenow="${Number(job.progress)||0}" aria-valuemin="0" aria-valuemax="100"><span style="width:${Number(job.progress)||0}%"></span></div><div class="search-counts"><span><b>${counts.no_site_found}</b> nenhum site identificado</span><span><b>${counts.with_site}</b> site identificado</span><span><b>${counts.possible_site}</b> site possível</span><span><b>${counts.unresolved}</b> inconclusivos</span><span><b>${results.length}</b> pesquisados</span><span><b>${job.added||0}</b> novos cadastros</span><span><b>${job.updated||0}</b> atualizados</span><span>${running?'Consultando fontes públicas…':'Sugestões prontas para conferência'}</span></div>${results.length?`<div class="filter-tabs" role="group" aria-label="Filtrar resultados por situação de site">${filters.map(([status,label,count])=>`<button type="button" data-action="search-filter-status" data-status="${status}" aria-pressed="${searchStatusFilter===status}">${esc(label)} (${count})</button>`).join('')}</div>`:''}${renderResearchMetrics(job.metrics)}${warnings.length?`<details class="search-warnings"><summary>${warnings.length} observações da pesquisa</summary><p class="field-help">Uma falha de fonte não comprova ausência de site. Resultados parciais são preservados para revisão ou retomada.</p><ul>${warnings.map(w=>`<li>${esc(String(w).replace(/DDGSException/g,'provedor de busca indisponível'))}</li>`).join('')}</ul></details>`:''}</section>
+  return `<section class="panel search-progress" data-job-id="${esc(job.id)}"><div class="panel-title"><div><h2>${esc(job.phase||'Pesquisa')}</h2><p>${esc(job.segment||'')} · ${esc(job.city||'')} · ${job.queries||0} consultas · ${job.pages_read||0} páginas lidas · ${job.retries||0} novas tentativas</p></div><div class="button-row"><span class="tag ${job.status==='completed'?'ready':''}">${jobLabels[job.status]||esc(job.status)}</span>${running?`<button class="text-button" data-action="search-cancel" data-id="${esc(job.id)}">Cancelar busca</button>`:['failed','cancelled','interrupted'].includes(job.status)||canRetry?`<button class="text-button" data-action="search-resume" data-id="${esc(job.id)}">${canRetry?'Retomar inconclusivos':'Retomar pesquisa'}</button>`:''}</div></div><div class="progress-track" role="progressbar" aria-label="Progresso da pesquisa" aria-valuenow="${Number(job.progress)||0}" aria-valuemin="0" aria-valuemax="100"><span style="width:${Number(job.progress)||0}%"></span></div><div class="search-counts"><span><b>${counts.no_site_found}</b> nenhum site identificado</span><span><b>${counts.with_site}</b> site identificado</span><span><b>${counts.possible_site}</b> site possível</span><span><b>${counts.unresolved}</b> inconclusivos</span><span><b>${results.length}</b> pesquisados</span><span><b>${job.added||0}</b> novos cadastros</span><span><b>${job.updated||0}</b> atualizados</span><span>${running?'Consultando fontes públicas…':'Sugestões prontas para conferência'}</span></div>${running?'':renderCollectedTable(results)}${results.length?`<div class="filter-tabs" role="group" aria-label="Filtrar resultados por situação de site">${filters.map(([status,label,count])=>`<button type="button" data-action="search-filter-status" data-status="${status}" aria-pressed="${searchStatusFilter===status}">${esc(label)} (${count})</button>`).join('')}</div>`:''}${renderResearchMetrics(job.metrics)}${warnings.length?`<details class="search-warnings"><summary>${warnings.length} observações da pesquisa</summary><p class="field-help">Uma falha de fonte não comprova ausência de site. Resultados parciais são preservados para revisão ou retomada.</p><ul>${warnings.map(w=>`<li>${esc(String(w).replace(/DDGSException/g,'provedor de busca indisponível'))}</li>`).join('')}</ul></details>`:''}</section>
   ${visible.length?`<div class="research-results">${visible.map(({result,index})=>renderCandidateResult(result,index,job,running)).join('')}</div>`:results.length?'<div class="panel empty"><p>Nenhum resultado nessa situação.</p></div>':!running?'<div class="panel empty"><h2>Nenhum negócio encontrado neste lote.</h2><p>Uma pesquisa sem resultados não comprova que não existam negócios ou sites.</p></div>':''}`;
 }
 
@@ -159,13 +210,14 @@ function startSearchPolling() {
 }
 async function selectSearchJob(id, updateHistory=true) {
   const job=await api(`/api/discovery/jobs/${id}`);
+  // Only a search seen running and now finished changed anything; opening an old one reloads nothing.
+  const finished=searchJob&&searchJob.id===id&&['running','queued'].includes(searchJob.status);
   searchJob=job;
   const area=$('#search-job-area');
   if(area) area.innerHTML=renderSearchJob(job);
   if(['running','queued'].includes(job.status)) startSearchPolling();
-  else if(completedRefresh!==job.id+job.status){
-    completedRefresh=job.id+job.status;
-    state=await api('/api/state');
+  else if(finished){
+    state=await api('/api/state?research=1');
     if(current==='discover')render();
   }
 }
@@ -173,6 +225,13 @@ async function selectSearchJob(id, updateHistory=true) {
 async function handleSearchAction(button) {
   const action=button.dataset.action;
   if(action==='search-new'){location.hash='discover';return;}
+  if(action==='search-copy-table'){
+    const clean=value=>String(value??'').replace(/[\t\n\r]+/g,' ');
+    const lines=[['Negócio','Situação do site',...collectedFields.map(([,label])=>label),'Também coletado','Falta'],
+      ...((searchJob&&searchJob.results)||[]).map(result=>{const row=collectedRow(result);return [result.name,siteVerdict(result).label,...row.cells.map(cell=>cell||''),row.extras.join(' · '),row.missing.join(', ')];})];
+    await navigator.clipboard.writeText(lines.map(line=>line.map(clean).join('\t')).join('\n'));
+    notify('Tabela copiada. Cole em uma planilha.');return;
+  }
   if(action==='search-filter-status'){
     const allowed=['all',...Object.keys(siteVerdictLabels)];
     searchStatusFilter=allowed.includes(button.dataset.status)?button.dataset.status:'all';

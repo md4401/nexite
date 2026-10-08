@@ -57,6 +57,7 @@ def public_base(value):
 
 CONFIG = {'enabled': False, 'offer_approved': False, 'public_base': '', 'daily_message_limit': 20,
           'research_enabled': False, 'research_interval_hours': 24, 'research_limit': 5, 'next_research_at': None}
+ROLES = ('Proprietário(a)', 'Gerente', 'Funcionário(a)', 'Outro')
 CONSENT_TEXT = 'Autorizo a Nexite a conversar comigo pelo WhatsApp sobre esta proposta de site. Posso cancelar a qualquer momento.'
 
 
@@ -164,6 +165,8 @@ class CommerceService:
             if lead.get('demo') or lead.get('archived'):
                 raise ValueError('Use uma oportunidade real e ativa.')
             normalized = phone(lead.get('phone'))
+            if (lead.get('intake') or {}).pop('resent_at', None):
+                self.store_lead(db, lead)  # the new link answers the repeated form
             token = secrets.token_urlsafe(32)
             db.execute('INSERT INTO commerce_portals VALUES(?,?,?,?,NULL)',
                        (hashlib.sha256(token.encode()).hexdigest(), lead_id,
@@ -195,16 +198,30 @@ class CommerceService:
         if len(person) < 2 or len(address) < 8 or not services:
             raise ValueError('Informe responsável, endereço e ao menos um serviço.')
         normalized = phone(data.get('phone'))
+        hours = ' '.join(str(data.get('hours', '')).split())[:300]
+        role = data.get('role') if data.get('role') in ROLES else ''
+        wanted = ' '.join(str(data.get('name', '')).split()).casefold()
         with self.connect() as db:
-            lead = self.new_lead(db, {'name': data.get('name'), 'city': 'Osasco', 'segment': 'Barbearias', 'phone': normalized})
+            # The same request sent again: no second registration, and no link handed to whoever typed a name and a phone.
+            again = next((old for old in (json.loads(row[0]) for row in db.execute('SELECT data FROM leads'))
+                          if old.get('intake') and not old.get('archived') and old['name'].casefold() == wanted and old.get('phone') == normalized), None)
+        if again:
+            with self.connect() as db:
+                again['intake']['resent_at'] = now()
+                self.store_lead(db, again)
+                self.event(db, again['id'], 'Formulário reenviado pelo mesmo telefone; o cliente pode precisar de um novo link')
+            raise ValueError('Já recebemos este pedido. Use o link privado que você recebeu; se não o encontra mais, a equipe envia um novo para o telefone informado.')
+        with self.connect() as db:
+            lead = self.new_lead(db, {'name': data.get('name'), 'city': 'Osasco', 'segment': 'Barbearias', 'phone': normalized,
+                                      'notes': f"Pedido pelo formulário por {person}" + (f" ({role})." if role else '.')})
             # Customer declarations are recorded as suggestions until phone ownership is validated.
-            lead['intake'] = {'person': person, 'at': now(), 'consent_text': CONSENT_TEXT}
+            lead['intake'] = {'person': person, 'role': role, 'at': now(), 'consent_text': CONSENT_TEXT}
             lead['website_state'] = 'not_found'
             lead['research_evidence'] = 'Declaração do responsável no formulário; identidade pendente de validação por WhatsApp.'
             lead['facts'] = [{'id': secrets.token_hex(6), 'field': field, 'value': value,
                               'source': 'Declaração do responsável no formulário público', 'origin': 'customer_intake',
                               'verified': False, 'at': now()} for field, value in
-                             [('name', lead['name']), ('address', address), ('phone', normalized)] + [('services', s) for s in services]]
+                             [('name', lead['name']), ('address', address), ('phone', normalized)] + [('services', s) for s in services] + ([('hours', hours)] if hours else [])]
             self.store_lead(db, lead)
         return self.portal(lead['id'])
 
@@ -609,12 +626,18 @@ class CommerceService:
                     self.enqueue(db, lead, 'checkout')
 
 
+def pretty_phone(value):
+    digits = re.sub(r'\D', '', str(value))
+    digits = digits[2:] if digits.startswith('55') and len(digits) in (12, 13) else digits
+    return f'({digits[:2]}) {digits[2:-4]}-{digits[-4:]}' if len(digits) in (10, 11) else str(value)
+
+
 def page(title, content):
-    return '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><link rel="icon" href="data:,"><title>' + html.escape(title) + '</title><style>:root{color-scheme:dark}body{margin:0;background:#000;color:#fff;font:16px/1.6 system-ui}main{max-width:680px;margin:40px auto;padding:24px}h1{line-height:1.15}label{display:block;margin:16px 0}input,textarea,button{font:inherit;box-sizing:border-box;padding:12px;border:1px solid #1f5a30;border-radius:8px;width:100%;background:#000;color:#fff}input[type=checkbox]{width:auto;accent-color:#00ff41}button,.button{background:#00ff41;color:#000;font-weight:600;padding:12px 20px;display:inline-block;border-radius:8px}a{color:#00ff41}small{display:block;color:#ffffffa8}.notice{background:#0a0a0a;border:1px solid #16321e;padding:20px;border-radius:12px}iframe{width:100%;height:520px;border:1px solid #1f5a30}</style><main><small>NEXITE · Sites para barbearias de Osasco</small><h1>' + html.escape(title) + '</h1>' + content + '</main></html>'
+    return '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><link rel="icon" href="data:,"><title>' + html.escape(title) + '</title><style>:root{color-scheme:dark}body{margin:0;background:#000;color:#fff;font:16px/1.6 system-ui}main{max-width:680px;margin:40px auto;padding:24px}h1{line-height:1.15}label{display:block;margin:16px 0}input,textarea,select,button{font:inherit;box-sizing:border-box;padding:12px;border:1px solid #1f5a30;border-radius:8px;width:100%;background:#000;color:#fff}input[type=checkbox]{width:auto;accent-color:#00ff41}button,.button{background:#00ff41;color:#000;font-weight:600;padding:12px 20px;display:inline-block;border-radius:8px}a{color:#00ff41}small{display:block;color:#ffffffa8}.notice{background:#0a0a0a;border:1px solid #16321e;padding:20px;border-radius:12px}iframe{width:100%;height:520px;border:1px solid #1f5a30}</style><main><small>NEXITE · Sites para barbearias de Osasco</small><h1>' + html.escape(title) + '</h1>' + content + '</main></html>'
 
 
 def intake_page(csrf):
-    return page('Veja uma proposta de site para sua barbearia', f'''<p>Cadastre os dados da sua barbearia. A demonstração usa as informações que você confirmar. O envio não gera cobrança.</p><form method="post" action="/public/intake"><input type="hidden" name="csrf" value="{html.escape(csrf)}"><div hidden><label>Seu site<input name="company_url" tabindex="-1" autocomplete="off"></label></div><label>Nome da barbearia<input name="name" required maxlength="160"></label><label>Seu nome<input name="person" required maxlength="160"></label><label>WhatsApp com DDD<input name="phone" type="tel" required maxlength="30"></label><label>Endereço em Osasco<input name="address" required maxlength="500"></label><label>Serviços (um por linha)<textarea name="services" required rows="4" maxlength="2000"></textarea></label><label><input type="checkbox" name="no_site" required> Minha barbearia fica em Osasco e ainda não tem site próprio.</label><label><input type="checkbox" name="consent" required> {html.escape(CONSENT_TEXT)}</label><p><small>Os dados serão usados para preparar a demonstração e atender esta solicitação. Pedidos de correção ou exclusão podem ser feitos pelo canal de atendimento da Nexite. A identidade e os dados precisam ser confirmados antes da publicação.</small></p><button>Solicitar minha demonstração</button></form>''')
+    return page('Veja uma proposta de site para sua barbearia', f'''<p>Cadastre os dados da sua barbearia. A demonstração usa as informações que você confirmar. O envio não gera cobrança.</p><form method="post" action="/public/intake"><input type="hidden" name="csrf" value="{html.escape(csrf)}"><div hidden><label>Seu site<input name="company_url" tabindex="-1" autocomplete="off"></label></div><label>Nome da barbearia<input name="name" required maxlength="160"></label><label>Seu nome<input name="person" required maxlength="160"></label><label>WhatsApp com DDD<input name="phone" type="tel" required maxlength="30"></label><label>Endereço em Osasco<input name="address" required maxlength="500"></label><label>Serviços (um por linha)<textarea name="services" required rows="4" maxlength="2000"></textarea></label><label>Horário de funcionamento (opcional)<input name="hours" maxlength="300" placeholder="Ex.: terça a sábado, 9h às 19h"></label><label>Sua função na barbearia<select name="role"><option value="">Prefiro não informar</option>{''.join(f'<option>{html.escape(role)}</option>' for role in ROLES)}</select></label><label><input type="checkbox" name="no_site" required> Minha barbearia fica em Osasco e ainda não tem site próprio.</label><label><input type="checkbox" name="consent" required> {html.escape(CONSENT_TEXT)}</label><p><small>Os dados serão usados para preparar a demonstração e atender esta solicitação. Pedidos de correção ou exclusão podem ser feitos pelo canal de atendimento da Nexite. A identidade e os dados precisam ser confirmados antes da publicação.</small></p><button>Solicitar minha demonstração</button></form>''')
 
 
 def portal_page(service, token):
@@ -634,7 +657,7 @@ def portal_page(service, token):
             body += '<div class="notice"><p>Confirme seu telefone enviando a mensagem preparada para a Nexite.</p><a href="' + esc(link) + '">Confirmar pelo WhatsApp ↗</a></div>'
         else:
             body += '<div class="notice">Seu cadastro foi recebido. A Nexite vai confirmar seus dados pelo telefone informado antes de gerar a demonstração. Nenhuma mensagem automática foi enviada.</div>'
-    body += '<h2>Seus dados</h2><ul>' + ''.join('<li>' + esc(f['value']) + (' · aguardando confirmação' if not f.get('verified') else '') + '</li>' for f in lead['facts']) + '</ul>'
+    body += '<h2>Seus dados</h2><ul>' + ''.join('<li>' + esc(pretty_phone(f['value']) if f['field'] == 'phone' else f['value']) + (' · aguardando confirmação' if not f.get('verified') else '') + '</li>' for f in lead['facts']) + '</ul>'
     if issues:
         body += '<p>Estamos aguardando a conferência dos dados antes de gerar a demonstração.</p>'
     elif service.preview_current(lead):

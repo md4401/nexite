@@ -57,6 +57,7 @@ async function screenshot(page,name) {
   const selection=page.locator('.dashboard-list .compact-row').nth(1);
   const selectedId=await selection.getAttribute('data-id');
   await selection.press('Enter');
+  await page.locator('dialog[open]').waitFor();  // the opened business is read from the server before it is shown
   assert.equal(await page.locator('dialog[open]').count(),1);
   assert.equal(await page.locator('#modal').getAttribute('data-lead-id'),selectedId);
   assert.equal(await page.locator('details[data-section][open]').count(),0);
@@ -86,7 +87,7 @@ async function screenshot(page,name) {
     await form.locator('[name=source]').fill('Fonte fictícia criada para o teste de navegador');
     await form.locator('[name=verified]').check();
     await form.getByRole('button',{name:'Adicionar informação'}).click();
-    await page.waitForFunction(n=>document.querySelectorAll('.fact').length===n,i+1);
+    await page.locator('.fact').nth(i).waitFor();  // waitForFunction is evaluated as a string, which the panel's CSP refuses
   }
   await page.getByRole('button',{name:'Gerar demonstração',exact:true}).click();
   await page.getByRole('link',{name:'Abrir demonstração'}).waitFor();
@@ -177,6 +178,7 @@ async function screenshot(page,name) {
       await page.goto(url+'/#overview');
       await screenshot(page,'dashboard-mobile.png');
       await page.locator(`[data-action=detail][data-id="${id}"]`).first().click();
+      await page.locator('dialog[open]').waitFor();
       await noOverflow(page,'mobile detail dialog');
       await screenshot(page,'detalhes-mobile.png');
       await page.getByRole('button',{name:'Fechar',exact:true}).click();

@@ -22,6 +22,10 @@ def tick():
         # Expired external executions need reconciliation, never a blind resend.
         db.execute("UPDATE commerce_tasks SET status='reconcile',error='Execução interrompida; conferir o provedor.' WHERE status='running' AND kind IN ('reply','checkout') AND due_at<?", (server.now(),))
         db.execute("UPDATE commerce_tasks SET status='queued' WHERE status='running' AND kind IN ('prepare','publish') AND due_at<?", (server.now(),))
+        import json
+        stored = json.loads(db.execute('SELECT data FROM commerce_config WHERE id=1').fetchone()[0])
+        stored['last_tick_at'] = server.now()
+        db.execute('UPDATE commerce_config SET data=? WHERE id=1', (json.dumps(stored),))
         cfg = server.COMMERCE.config(db) | server.settings(db)
     server.COMMERCE.scan()
     tasks = 0
@@ -44,7 +48,7 @@ def tick():
             else:
                 request = None
         if request:
-            server.DISCOVERY.start(request)
+            server.DISCOVERY.start_scheduled(request)
     research = server.DISCOVERY.run_cloud_once(max_seconds=min(150, max(1, deadline - time.monotonic())))
     return {'ok': True, 'tasks': tasks, 'research': research}
 
@@ -69,9 +73,13 @@ class handler(server.Handler):
                 return self.reply(401, {'error': 'Agendador não autorizado.'})
             return self.reply(200, tick())
         if path == '/api/health' and method == 'GET':
+            import json
             with server.connect() as db:
-                db.execute('SELECT 1').fetchone()
-            return self.reply(200, {'ok': True, 'service': 'Nexite', 'database': 'postgres'})
+                row = db.execute('SELECT data FROM commerce_config WHERE id=1').fetchone()
+            # The time of the last worker cycle lets an outside check notice when the schedule stopped.
+            return self.reply(200, {'ok': True, 'service': 'Nexite', 'database': 'postgres',
+                                    'version': os.environ.get('VERCEL_GIT_COMMIT_SHA', '')[:7],
+                                    'last_tick_at': json.loads(row[0]).get('last_tick_at') if row else None})
         return getattr(super(), 'do_' + method)()
 
     def do_GET(self):

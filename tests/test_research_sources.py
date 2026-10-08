@@ -43,6 +43,11 @@ class SourceTests(unittest.TestCase):
                          [('Barbearia Dom Camilio', 'https://booksy.com/pt-br/1_barbearia-dom-camilio_barbearias_984720_osasco'),
                           ('Barbearia Os Men', 'https://www.solutudo.com.br/empresas/sp/osasco/barbearias/barbearia-os-men-22')])
         self.assertEqual(discovery.listing_seeds('Barueri', 'Barbearias', set(), 5), [])
+        warnings = []
+        with patch('discovery.robots_allows', return_value=True), patch('discovery.fetch_public', return_value=('<html>novo formato</html>', '')):
+            self.assertEqual(discovery.listing_seeds('Osasco', 'Barbearias', set(), 5, warnings), [])
+        self.assertEqual(len(warnings), 2)
+        self.assertIn('booksy.com não trouxe nenhuma entrada', warnings[0])
         self.assertEqual(discovery.listing_seeds('Osasco', 'petshop', set(), 5), [])
         self.assertEqual(discovery.listing_seeds('Osasco', 'Barbearias', set(), 0), [])
 

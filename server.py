@@ -30,6 +30,8 @@ import research_schedule
 import database
 import asset_storage
 import brand_assets
+import registry
+import research_quality
 from envconfig import load_env, save_env_value
 
 ROOT = Path(__file__).resolve().parent
@@ -43,6 +45,7 @@ DEFAULTS = {'city': 'Osasco', 'segment': 'Barbearias', 'auto_preview': False, 'p
 CSRF_SECRET = (os.environ.get('VITRINE_SESSION_SECRET') or secrets.token_hex(32)).encode()
 RATE_LIMITER = operations.RateLimiter()
 AUTH_FAILURES = operations.RateLimiter()
+AUTH_OK = {}  # (address, credential digest) -> instant until which the shared count of wrong passwords is not read again
 
 
 def now():
@@ -130,6 +133,7 @@ def enriched(lead):
     result['preview_current'] = preview_current(lead)
     result['contact_allowed'] = bool(lead['consent']['allowed'] and not lead['archived'] and not lead['demo'])
     result['qualification'] = qualification.evaluate(lead)
+    result['awaiting_review'] = qualification.awaiting_review(lead)
     if lead['archived']:
         result['stage'] = 'archived'
     elif lead.get('proposal'):
@@ -149,6 +153,48 @@ def listed(lead):
     if isinstance(result.get('discovery'), dict):
         result['discovery'] = {k: v for k, v in result['discovery'].items() if k not in ('research_snapshot', 'site_checks')}
     return result
+
+
+def summary(lead):
+    """What the panel's lists show; the opened business is read in full from /api/leads/<id>."""
+    # ponytail: the facts stay in the list (about 1 KB per business); page the list if it nears 2,000 businesses.
+    result = {key: value for key, value in lead.items() if key not in ('research_sources', 'qualification')}
+    if isinstance(result.get('discovery'), dict):
+        result['discovery'] = {'commercial': {'score': (result['discovery'].get('commercial') or {}).get('score', 0)}}
+    return result
+
+
+def public_path(path):
+    return path.startswith(('/cliente/', '/preview/', '/site/', '/webhooks/', '/public/')) or path in ('/comece', '/checkout/return')
+
+
+def operators():
+    """Name and password of each person allowed in the panel: the main pair plus VITRINE_OPERATORS ("ana:senha, bia:senha")."""
+    password = os.environ.get('VITRINE_OPERATOR_PASSWORD', '')
+    if not password:
+        return {}
+    people = {os.environ.get('VITRINE_OPERATOR_USERNAME', '').strip() or 'admin': password}
+    for pair in re.split(r'[,\n]', os.environ.get('VITRINE_OPERATORS', '')):
+        name, _, secret = pair.strip().partition(':')
+        if name.strip() and len(secret) >= 16:  # same minimum as the main password; a shorter one is not accepted
+            people.setdefault(name.strip(), secret)
+    return people
+
+
+def shared_limits():
+    return bool(os.environ.get('NEXITE_DATABASE_URL') or os.environ.get('DATABASE_URL'))
+
+
+def shared_auth_failures(client, record=False):
+    """Wrong passwords from one address in this minute, counted in the database so every instance sees them."""
+    instant = time.time()
+    key = hashlib.sha256(f'auth:{client}:{int(instant // 60)}'.encode()).hexdigest()
+    with connect() as db:
+        if record:
+            db.execute('DELETE FROM cloud_rate_limits WHERE expires_at<?', (instant,))
+            return db.execute('INSERT INTO cloud_rate_limits(id,hits,expires_at) VALUES(?,1,?) ON CONFLICT(id) DO UPDATE SET hits=cloud_rate_limits.hits+1 RETURNING hits', (key, instant + 120)).fetchone()[0]
+        row = db.execute('SELECT hits FROM cloud_rate_limits WHERE id=?', (key,)).fetchone()
+    return row[0] if row else 0
 
 
 def lead_keys(db):
@@ -248,7 +294,7 @@ def start_background_operations():
                         cfg['next_research_at'] = scheduled['next_at']
                         cfg.pop('live', None)
                         db.execute('UPDATE commerce_config SET data=? WHERE id=1', (json.dumps(cfg),))
-                    DISCOVERY.start(scheduled['request'])
+                    DISCOVERY.start_scheduled(scheduled['request'])
             except Exception:
                 with connect() as db:
                     COMMERCE.exception(db, None, 'Pesquisa agendada não iniciada; conferir fila e configuração.')
@@ -288,18 +334,28 @@ class Handler(BaseHTTPRequestHandler):
             allowed.add(os.environ['VERCEL_URL'])
         return self.headers.get('Host', '') in allowed
 
+    def operator_name(self):
+        """Who is acting, for the record kept with each confirmation."""
+        try:
+            value = getattr(self, 'headers', None).get('Authorization', '')
+            return base64.b64decode(value.removeprefix('Basic '), validate=True).decode().split(':', 1)[0][:60] or 'operador'
+        except (AttributeError, ValueError, UnicodeError):
+            return 'operador'
+
     def operator_ok(self, path):
-        if path.startswith(('/cliente/', '/preview/', '/site/', '/webhooks/', '/public/')) or path in ('/comece', '/checkout/return'):
+        if public_path(path):
             return True
-        password = os.environ.get('VITRINE_OPERATOR_PASSWORD', '')
-        username = os.environ.get('VITRINE_OPERATOR_USERNAME', '').strip() or 'admin'
-        if not password:
+        people = operators()
+        if not people:
             return True  # Listener remains loopback unless production preconditions pass.
         try:
             value = self.headers.get('Authorization', '')
             decoded = base64.b64decode(value.removeprefix('Basic '), validate=True).decode()
             user, supplied = decoded.split(':', 1)
-            return value.startswith('Basic ') and secrets.compare_digest(user.encode(), username.encode()) and secrets.compare_digest(password.encode(), supplied.encode())
+            # Every pair is compared, so the time taken does not tell which name exists.
+            matches = [secrets.compare_digest(user.encode(), name.encode()) & secrets.compare_digest(supplied.encode(), secret.encode())
+                       for name, secret in people.items()]
+            return value.startswith('Basic ') and any(matches)
         except (ValueError, UnicodeError):
             return False
 
@@ -311,13 +367,25 @@ class Handler(BaseHTTPRequestHandler):
         """Return 0 for an allowed request, otherwise the HTTP status of the refusal."""
         supplied = bool(self.headers.get('Authorization'))
         client = self.client_ip()
-        # ponytail: per-instance memory; count in cloud_rate_limits if guessing spreads across instances.
         if supplied and not AUTH_FAILURES.allow(client, limit=20, window=60, record=False):
             return 429
+        shared = supplied and shared_limits() and not public_path(path)
         if self.operator_ok(path):
+            if shared:
+                # A right password must not pass on an instance that never saw the wrong ones. The shared count
+                # is read once a minute per person and address, not on every request.
+                proof = (client, hashlib.sha256(self.headers['Authorization'].encode()).hexdigest())
+                if AUTH_OK.get(proof, 0) < time.time():
+                    if shared_auth_failures(client) >= 20:
+                        return 429
+                    if len(AUTH_OK) > 1000:
+                        AUTH_OK.clear()
+                    AUTH_OK[proof] = time.time() + 60
             return 0
         if supplied:
             AUTH_FAILURES.allow(client, limit=20, window=60)
+            if shared and shared_auth_failures(client, record=True) > 20:
+                return 429
         return 401
 
     def do_HEAD(self):
@@ -401,23 +469,45 @@ class Handler(BaseHTTPRequestHandler):
                 events = [dict(r) for r in db.execute('SELECT * FROM events ORDER BY id DESC LIMIT 12')]
                 cfg = settings(db)
                 storage = 'postgres' if isinstance(db, database.PostgresConnection) else 'sqlite'
+                # The health summary needs research that is waiting or running, which is usually none; the stored
+                # research itself is only read for the page that shows it.
+                active = [json.loads(r['data']) for r in db.execute('SELECT data FROM discovery_jobs WHERE data LIKE ? OR data LIKE ?',
+                                                                   ('%"status": "queued"%', '%"status": "running"%'))]
             search_status = discovery.service_status()
-            recent = DISCOVERY.jobs()
+            # Stored research is the heaviest read; only the page that shows it asks for it.
+            wanted = parse_qs(urlparse(self.path).query).get('research') == ['1']
+            recent = DISCOVERY.jobs() if wanted else []
             jobs = [{k:v for k,v in job.items() if k not in ('results','candidates','_query_cache','seed_results','active_candidate')} | {'result_count':len(job['results'])} for job in recent]
             found = [result for job in recent for result in job['results']]
             real = [lead for lead in leads if not lead['demo']]
             checked = [lead for lead in real if lead.get('discovery') and lead['website_state'] != 'unknown']
-            funnel = {'researched': len(found), 'identity': sum((r.get('identity') or {}).get('status') == 'supported' for r in found),
+            refused = sum('não permitida' in note.get('reason', '') or 'Não foi possível ler' in note.get('reason', '')
+                          for result in found for note in result.get('page_notes', []))
+            funnel = {'queries': sum(job.get('queries', 0) for job in recent), 'pages': sum(job.get('pages_read', 0) for job in recent),
+                      'refused': refused, 'researched': len(found), 'identity': sum((r.get('identity') or {}).get('status') == 'supported' for r in found),
                       'eligible': sum(r['site_filter']['eligible'] for r in found), 'imported': sum(bool(r.get('lead_id')) for r in found),
                       'confirmed': sum(any(f['verified'] for f in lead['facts']) for lead in real), 'preview': sum(lead['preview_current'] for lead in real),
                       # The operator's own check of digital presence is the measure of how often "no site" was wrong.
-                      'reviewed': len(checked), 'had_site': sum(lead['website_state'] == 'exists' for lead in checked)}
+                      'reviewed': len(checked), 'had_site': sum(lead['website_state'] == 'exists' for lead in checked),
+                      # Why the scheduled research may be standing still: a long review queue, or no starting source left.
+                      'review_waiting': sum(lead['awaiting_review'] for lead in real), 'review_limit': discovery.REVIEW_BACKLOG,
+                      'sources_exhausted': next((bool(job.get('sources_exhausted')) for job in recent if job.get('scheduled')), False),
+                      # Registry businesses still to research; when it reaches zero the batches fall back to listings and word search.
+                      'registry_month': registry.month(cfg['city'], cfg['segment']),
+                      'registry_left': len(registry.seeds(cfg['city'], cfg['segment'], skip={n for n in (
+                          research_quality._registry_number(item) for item in real + found) if n}, limit=10**6))}
             commercial = COMMERCE.state()
-            commercial['health'] = operations.operational_health(commercial['tasks'], recent, commercial['orders'])
-            return self.reply(200, {'leads': leads, 'settings': cfg, 'events': events, 'search':search_status, 'search_jobs':jobs, 'research_funnel': funnel, 'commerce': commercial,
+            commercial['health'] = operations.operational_health(commercial['tasks'], recent or active, commercial['orders'])
+            return self.reply(200, {'leads': [summary(lead) for lead in leads], 'settings': cfg, 'events': events, 'search':search_status, **({'search_jobs': jobs, 'research_funnel': funnel} if wanted else {}), 'commerce': commercial,
                 'visual_storage': asset_storage.status(),
                 'integrations': {'discovery': search_status['available'], 'whatsapp': False, 'payment': False,
                                  'database': storage, 'hosting': discovery.cloud_mode() and not operations.verify_production_config('0.0.0.0')}})
+        if re.fullmatch(r'/api/leads/[a-f0-9]+', path):
+            try:
+                with connect() as db:
+                    return self.reply(200, listed(get_lead(db, path.removeprefix('/api/leads/'))))
+            except ValueError as exc:
+                return self.reply(404, {'error': str(exc)})
         if path.startswith('/api/discovery/jobs/'):
             try:
                 return self.reply(200, DISCOVERY.read(path.removeprefix('/api/discovery/jobs/')))
@@ -626,7 +716,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/commerce/portal':
             return COMMERCE.portal(str(data.get('lead_id', '')))
         if path == '/api/commerce/verify':
-            return COMMERCE.verify_manually(str(data.get('lead_id', '')), data.get('evidence'))
+            evidence = str(data.get('evidence') or '').strip()
+            return COMMERCE.verify_manually(str(data.get('lead_id', '')), evidence and f'{evidence} (registrado por {self.operator_name()})')
         if path == '/api/commerce/pause':
             with LOCK, connect() as db:
                 lead = get_lead(db, str(data.get('lead_id', '')))
@@ -639,7 +730,7 @@ class Handler(BaseHTTPRequestHandler):
                     lead['human_handoff'] = False
                 store_lead(db, lead)
                 event(db, lead['id'], 'Automação individual ' + ('pausada' if data['paused'] else 'retomada'))
-            return enriched(lead)
+            return listed(lead)
         if path == '/api/commerce/layout':
             if data.get('layout') not in ('classic', 'editorial', 'minimal'):
                 raise ValueError('Layout inválido.')
@@ -654,7 +745,7 @@ class Handler(BaseHTTPRequestHandler):
                     lead['proposal'] = None
                     store_lead(db, lead)
                     event(db, lead['id'], 'Layout alterado; demonstração e aprovação anteriores invalidadas')
-            return enriched(lead)
+            return listed(lead)
         raise ValueError('Ação comercial não encontrada.')
 
     def mutate(self, db, path, data):
@@ -756,6 +847,7 @@ class Handler(BaseHTTPRequestHandler):
                 lead['proposal'] = None
             lead['website_state'] = state
             lead['research_evidence'] = str(data.get('research_evidence', ''))[:2000]
+            lead['research_by'] = self.operator_name()
             event(db, lead['id'], f"{lead['name']}: pesquisa atualizada")
         elif action == 'fact':
             field, value, source = data.get('field'), str(data.get('value', '')).strip()[:1000], str(data.get('source', '')).strip()[:2000]
@@ -792,11 +884,40 @@ class Handler(BaseHTTPRequestHandler):
                 site_factory.fact_link(fact['field'], fact['value'])
             fact['verified'] = True
             fact['confirmed_at'] = now()
+            fact['confirmed_by'] = self.operator_name()
             rate_source(db, fact['source'], True)
             lead['content_version'] += 1
             lead['approval'] = None
             lead['proposal'] = None
             event(db,lead['id'],f"{lead['name']}: sugestão confirmada ({FIELDS[fact['field']]})")
+        elif action == 'rename':
+            name = ' '.join(str(data.get('name', '')).split())[:160]
+            if len(name) < 2:
+                raise ValueError('Informe o nome do comércio.')
+            if (name.casefold(), lead['city'].casefold()) in lead_keys(db) - {(lead['name'].casefold(), lead['city'].casefold())}:
+                raise ValueError('Esse nome já está cadastrado nessa cidade.')
+            # The sources confirmed the previous spelling; the new one has to be checked again.
+            for fact in lead['facts']:
+                if fact['field'] == 'name' and fact['value'].casefold() == lead['name'].casefold():
+                    fact.update(value=name, verified=False)
+            event(db, lead['id'], f"{lead['name']}: nome corrigido para {name}")
+            lead['name'] = name
+            lead['content_version'] += 1
+            lead['approval'] = None
+            lead['proposal'] = None
+        elif action == 'confirm-menu':
+            # The service menu of a profile the business keeps itself: one check of that page covers the list.
+            menu = [fact for fact in lead['facts'] if fact['field'] == 'services' and not fact['verified']
+                    and fact.get('confidence') == 'cardápio do perfil; conferir']
+            if not menu:
+                raise ValueError('Não há serviços de perfil próprio aguardando confirmação.')
+            for fact in menu:
+                fact.update(verified=True, confirmed_at=now(), confirmed_by=self.operator_name())
+            rate_source(db, menu[0]['source'], True)
+            lead['content_version'] += 1
+            lead['approval'] = None
+            lead['proposal'] = None
+            event(db, lead['id'], f"{lead['name']}: {len(menu)} serviços do perfil confirmados pelo operador")
         elif action == 'confirm-corroborated':
             groups = {}
             for group in qualification.evaluate(lead)['corroborated_suggestions']:
@@ -813,7 +934,7 @@ class Handler(BaseHTTPRequestHandler):
                 if (not fact['verified'] and key in keys
                         and (fact['field'] != 'name' or fact['value'].casefold() == lead['name'].casefold())):
                     keys.discard(key)
-                    fact.update(verified=True, confirmed_at=now())
+                    fact.update(verified=True, confirmed_at=now(), confirmed_by=self.operator_name())
                     rate_source(db, fact['source'], True)
                     changed += 1
             if not changed:
@@ -846,7 +967,7 @@ class Handler(BaseHTTPRequestHandler):
                 return {'message': f"Olá! Sou o assistente da Nexite. Conforme sua autorização, a demonstração de site para {lead['name']} está pronta. Confira os dados e o visual: [link da demonstração]. A proposta é de R$ {cfg['price']:.2f} pela implantação e R$ {cfg['monthly']:.2f}/mês de manutenção. Se não quiser receber mensagens, avise por aqui.", 'sent': False}
             cfg = settings(db)
             if lead.get('proposal'):
-                return enriched(lead)
+                return listed(lead)
             lead['proposal'] = {'id': secrets.token_hex(6), 'price': cfg['price'], 'monthly': cfg['monthly'], 'created_at': now(), 'status': 'draft', 'content_version': lead['content_version']}
             event(db, lead['id'], f"{lead['name']}: proposta em rascunho (sem cobrança)")
         elif action == 'archive':
@@ -856,10 +977,10 @@ class Handler(BaseHTTPRequestHandler):
             event(db, lead['id'], f"{lead['name']}: " + ('arquivada' if lead['archived'] else 'restaurada'))
         else:
             raise ValueError('Ação inválida.')
-        if action in ('fact', 'remove-fact', 'confirm-fact', 'confirm-corroborated', 'edit') and settings(db)['auto_preview'] and not blockers(lead) and not preview_current(lead):
+        if action in ('fact', 'remove-fact', 'confirm-fact', 'confirm-corroborated', 'confirm-menu', 'rename', 'edit') and settings(db)['auto_preview'] and not blockers(lead) and not preview_current(lead):
             make_preview(db, lead)
         store_lead(db, lead)
-        return enriched(lead)
+        return listed(lead)
 
 
 def main():

@@ -7,6 +7,7 @@ site of its own still has to be researched.
 from __future__ import annotations
 
 import csv
+import json
 from functools import lru_cache
 from pathlib import Path
 
@@ -32,6 +33,15 @@ def load(city_key, segment):
         return tuple(csv.DictReader(source))
 
 
+def month(city, segment):
+    """Month of the Receita base the extract was built from ('2026-09'), or '' without an extract."""
+    path = ROOT / f"{research_quality._city_key(city).replace(' ', '-')}-{segment_key(segment)}.json"
+    try:
+        return str(json.loads(path.read_text(encoding='utf-8')).get('month') or '')
+    except (OSError, ValueError):
+        return ''
+
+
 def address(row, city):
     street = ', '.join(part for part in (row['street'], row['number']) if part)
     district = ' - '.join(part for part in (street, row['district']) if part)
@@ -43,8 +53,14 @@ def seeds(city, segment, neighborhood='', skip=(), limit=5):
     """Businesses not researched yet: the requested district first, then the longest established."""
     wanted = research_quality._normalize(neighborhood)
     rows = [row for row in load(research_quality._city_key(city), segment_key(segment))
-            if row['cnpj'] not in skip and row['number'].isdigit() and research_quality._tokens(row['name'])]
+            if row['number'].isdigit() and research_quality._tokens(row['name'])]
     rows.sort(key=lambda row: (bool(wanted) and wanted not in research_quality._normalize(row['district']), row['since'] or '9', row['cnpj']))
+    # A company re-registered at the same door is one business; it used to take two places in a batch.
+    doors = {}
+    for row in rows:
+        doors.setdefault((research_quality._normalize(row['name']), research_quality._normalize(row['street']), row['number']), []).append(row)
+    # A door is done once any of its registrations was researched.
+    rows = [group[0] for group in doors.values() if not any(row['cnpj'] in skip for row in group)]
     return [{'name': row['name'].title(), 'sources': [], '_seed_key': 'cnpj:' + row['cnpj'],
              'registry': {'cnpj': row['cnpj'], 'name': row['name'], 'address': address(row, city),
                           'phone': row['phone'], 'since': row['since']}} for row in rows[:limit]]

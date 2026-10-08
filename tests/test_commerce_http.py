@@ -179,10 +179,19 @@ class CommerceHttpTests(unittest.TestCase):
         self.assertEqual(self.request('GET', '/comece')[0], 200)
 
     def test_panel_state_reports_the_research_funnel(self):
-        status, _, body = self.request('GET', '/api/state', headers=self.admin_header())
+        # Stored research is read only for the page that shows it.
+        plain = json.loads(self.request('GET', '/api/state', headers=self.admin_header())[2])
+        self.assertFalse({'search_jobs', 'research_funnel'} & set(plain))
+        self.assertTrue({'leads', 'settings', 'search', 'commerce'} <= set(plain))
+        status, _, body = self.request('GET', '/api/state?research=1', headers=self.admin_header())
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)['research_funnel'],
-                         {'researched': 0, 'identity': 0, 'eligible': 0, 'imported': 0, 'confirmed': 0, 'preview': 0, 'reviewed': 0, 'had_site': 0})
+        self.assertEqual(json.loads(body)['search_jobs'], [])
+        funnel = json.loads(body)['research_funnel']
+        self.assertGreaterEqual(funnel.pop('registry_left'), 0)
+        self.assertEqual([funnel.pop(key) for key in ('queries', 'pages', 'refused')], [0, 0, 0])
+        self.assertRegex(funnel.pop('registry_month'), r'^(\d{4}-\d{2})?$')
+        self.assertEqual(funnel, {'researched': 0, 'identity': 0, 'eligible': 0, 'imported': 0, 'confirmed': 0, 'preview': 0, 'reviewed': 0, 'had_site': 0,
+                                  'review_waiting': 0, 'review_limit': 10, 'sources_exhausted': False})
 
     def test_panel_can_advance_its_own_search_when_hosted(self):
         headers = {**self.admin_header(), 'Content-Type': 'application/json', 'X-Vitrine-Request': '1'}
@@ -193,6 +202,65 @@ class CommerceHttpTests(unittest.TestCase):
         self.assertEqual((status, json.loads(body)['claimed']), (200, True))
         run.assert_called_once_with(max_seconds=120)
         self.assertEqual(self.request('POST', '/api/discovery/run', b'{}', {'Content-Type': 'application/json', 'X-Vitrine-Request': '1'})[0], 401)
+
+    def test_confirmations_record_who_made_them(self):
+        lead = self.add_lead('Barbearia Autoria', '11999990000')
+        headers = {**self.admin_header(), 'Content-Type': 'application/json', 'X-Vitrine-Request': '1'}
+        def post(action, **data):
+            with server.connect() as db:
+                revision = server.get_lead(db, lead['id'])['revision']
+            status, _, body = self.request('POST', f"/api/leads/{lead['id']}/{action}", json.dumps({'revision': revision, **data}).encode(), headers)
+            self.assertEqual(status, 200, body)
+            return json.loads(body)
+        saved = post('fact', field='services', value='Corte', source='https://guia.example/p', verified=False)
+        saved = post('confirm-fact', fact_id=saved['facts'][0]['id'])
+        self.assertEqual(saved['facts'][0]['confirmed_by'], 'admin')
+        saved = post('edit', website_state='not_found', research_evidence='Conferência de teste')
+        self.assertEqual(saved['research_by'], 'admin')
+
+    def test_list_is_a_summary_and_the_opened_business_is_read_in_full(self):
+        lead = self.add_lead('Barbearia Resumo', '11 98888-1111')
+        with server.connect() as db:
+            lead = server.get_lead(db, lead['id'])
+            lead['research_sources'] = [{'url': 'https://example.com/a', 'title': 'x' * 500}]
+            lead['discovery'] = {'commercial': {'score': 40, 'signals': ['a', 'b']}, 'details': [{'kind': 'price', 'value': 'y' * 500}]}
+            server.store_lead(db, lead)
+        listed = json.loads(self.request('GET', '/api/state', headers=self.admin_header())[2])['leads'][0]
+        self.assertEqual(listed['discovery'], {'commercial': {'score': 40}})
+        self.assertFalse({'research_sources', 'qualification'} & set(listed))
+        self.assertTrue({'facts', 'blockers', 'stage', 'revision', 'website_state'} <= set(listed))
+        status, _, body = self.request('GET', f"/api/leads/{lead['id']}", headers=self.admin_header())
+        full = json.loads(body)
+        self.assertEqual((status, full['research_sources'][0]['url'], len(full['discovery']['details'])), (200, 'https://example.com/a', 1))
+        self.assertIn('qualification', full)
+        self.assertEqual(self.request('GET', '/api/leads/abcdef', headers=self.admin_header())[0], 404)
+        self.assertEqual(self.request('GET', f"/api/leads/{lead['id']}")[0], 401)
+
+    def test_each_named_person_enters_with_their_own_password(self):
+        def status(pair):
+            return self.request('GET', '/api/state', headers={'Authorization': 'Basic ' + base64.b64encode(pair.encode()).decode()})[0]
+        with patch.dict(os.environ, {'VITRINE_OPERATORS': 'ana:senha-da-ana-123456, bia:curta\ncarla:senha:com-dois-pontos'}):
+            self.assertEqual([status(pair) for pair in ('ana:senha-da-ana-123456', 'carla:senha:com-dois-pontos', 'admin:local-test-password-123')], [200, 200, 200])
+            # One person's password does not open another's name, and a password under 16 characters is not accepted.
+            self.assertEqual([status(pair) for pair in ('ana:local-test-password-123', 'admin:senha-da-ana-123456', 'bia:curta')], [401, 401, 401])
+        self.assertEqual(status('ana:senha-da-ana-123456'), 401)
+
+    def test_wrong_passwords_seen_by_another_instance_lock_this_one(self):
+        server.AUTH_FAILURES = operations.RateLimiter()
+        self.addCleanup(setattr, server, 'AUTH_FAILURES', operations.RateLimiter())
+        self.addCleanup(server.AUTH_OK.clear)
+        with server.connect() as db:
+            db.execute('CREATE TABLE cloud_rate_limits (id TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires_at REAL NOT NULL)')
+        wrong = {'Authorization': 'Basic ' + base64.b64encode(b'admin:wrong-password').decode()}
+        with patch('server.shared_limits', return_value=True):
+            self.assertEqual(self.request('GET', '/api/state', headers=self.admin_header())[0], 200)
+            server.AUTH_OK.clear()
+            self.assertEqual({self.request('GET', '/api/state', headers=wrong)[0] for _ in range(20)}, {401})
+            # Another instance has no memory of those attempts; only the shared count can stop the right password there.
+            server.AUTH_FAILURES = operations.RateLimiter()
+            self.assertEqual(self.request('GET', '/api/state', headers=self.admin_header())[0], 429)
+            self.assertEqual(self.request('GET', '/api/state', headers=wrong)[0], 429)
+            self.assertEqual(self.request('GET', '/comece')[0], 200)
 
 
 if __name__ == '__main__':

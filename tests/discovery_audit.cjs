@@ -45,7 +45,7 @@ const report={fixture:true,checks:[],errors:[],viewports:[]};let browser;
   assert((await page.getByText('aparece em 3 domínios',{exact:false}).count())>0);
   report.checks.push('Public-page contacts, prices, image references and cross-domain evidence displayed');
   await page.getByRole('button',{name:'Conferir no painel'}).click();
-  assert((await page.locator('.fact').count())>=4);
+  await page.locator('.fact').nth(3).waitFor();  // the opened business is read from the server before it is shown
   assert(await page.locator('[data-action=message]').isDisabled());
   assert(await page.getByRole('button',{name:'Gerar demonstração',exact:true}).isDisabled());
   await page.getByRole('button',{name:'Conferi a fonte: confirmar informação'}).first().click();
