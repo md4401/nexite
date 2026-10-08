@@ -39,3 +39,4 @@ jobs:
       - run: node tests/discovery_audit.cjs
       - run: node tests/commerce_audit.cjs
       - run: node tests/visual_audit.cjs
+      - run: node tests/template_audit.cjs
