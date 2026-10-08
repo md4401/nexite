@@ -151,7 +151,7 @@ async function screenshot(page, name) {
   report.intakeOrigin = (await intakeHeadersPromise).origin || null;
   assert.equal(report.intakeOrigin, url, 'Native intake form should submit with its same-origin Origin header');
   await page.getByText('aguardando confirmação', {exact:false}).first().waitFor();
-  await page.getByText('A validação por WhatsApp ficará disponível quando a Nexite configurar o canal.', {exact:false}).waitFor();
+  await page.getByText('A Nexite vai confirmar seus dados pelo telefone informado', {exact:false}).waitFor();
   checked('Public intake creates a private customer portal with unverified facts and no configured WhatsApp channel');
 
   const created = await page.request.post(`${url}/api/leads`, {
