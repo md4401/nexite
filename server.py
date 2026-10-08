@@ -41,6 +41,7 @@ DEFAULTS = {'city': 'Osasco', 'segment': 'Barbearias', 'auto_preview': False, 'p
 CSRF_SECRET = (os.environ.get('VITRINE_SESSION_SECRET') or secrets.token_hex(32)).encode()
 RATE_LIMITER = operations.RateLimiter()
 AUTH_FAILURES = operations.RateLimiter()
+AUTH_OK = {}  # (address, credential digest) -> instant until which the shared count of wrong passwords is not read again
 
 
 def now():
@@ -147,6 +148,48 @@ def listed(lead):
     if isinstance(result.get('discovery'), dict):
         result['discovery'] = {k: v for k, v in result['discovery'].items() if k not in ('research_snapshot', 'site_checks')}
     return result
+
+
+def summary(lead):
+    """What the panel's lists show; the opened business is read in full from /api/leads/<id>."""
+    # ponytail: the facts stay in the list (about 1 KB per business); page the list if it nears 2,000 businesses.
+    result = {key: value for key, value in lead.items() if key not in ('research_sources', 'qualification')}
+    if isinstance(result.get('discovery'), dict):
+        result['discovery'] = {'commercial': {'score': (result['discovery'].get('commercial') or {}).get('score', 0)}}
+    return result
+
+
+def public_path(path):
+    return path.startswith(('/cliente/', '/preview/', '/site/', '/webhooks/', '/public/')) or path in ('/comece', '/checkout/return')
+
+
+def operators():
+    """Name and password of each person allowed in the panel: the main pair plus VITRINE_OPERATORS ("ana:senha, bia:senha")."""
+    password = os.environ.get('VITRINE_OPERATOR_PASSWORD', '')
+    if not password:
+        return {}
+    people = {os.environ.get('VITRINE_OPERATOR_USERNAME', '').strip() or 'admin': password}
+    for pair in re.split(r'[,\n]', os.environ.get('VITRINE_OPERATORS', '')):
+        name, _, secret = pair.strip().partition(':')
+        if name.strip() and len(secret) >= 16:  # same minimum as the main password; a shorter one is not accepted
+            people.setdefault(name.strip(), secret)
+    return people
+
+
+def shared_limits():
+    return bool(os.environ.get('NEXITE_DATABASE_URL') or os.environ.get('DATABASE_URL'))
+
+
+def shared_auth_failures(client, record=False):
+    """Wrong passwords from one address in this minute, counted in the database so every instance sees them."""
+    instant = time.time()
+    key = hashlib.sha256(f'auth:{client}:{int(instant // 60)}'.encode()).hexdigest()
+    with connect() as db:
+        if record:
+            db.execute('DELETE FROM cloud_rate_limits WHERE expires_at<?', (instant,))
+            return db.execute('INSERT INTO cloud_rate_limits(id,hits,expires_at) VALUES(?,1,?) ON CONFLICT(id) DO UPDATE SET hits=cloud_rate_limits.hits+1 RETURNING hits', (key, instant + 120)).fetchone()[0]
+        row = db.execute('SELECT hits FROM cloud_rate_limits WHERE id=?', (key,)).fetchone()
+    return row[0] if row else 0
 
 
 def lead_keys(db):
@@ -285,17 +328,19 @@ class Handler(BaseHTTPRequestHandler):
             return 'operador'
 
     def operator_ok(self, path):
-        if path.startswith(('/cliente/', '/preview/', '/site/', '/webhooks/', '/public/')) or path in ('/comece', '/checkout/return'):
+        if public_path(path):
             return True
-        password = os.environ.get('VITRINE_OPERATOR_PASSWORD', '')
-        username = os.environ.get('VITRINE_OPERATOR_USERNAME', '').strip() or 'admin'
-        if not password:
+        people = operators()
+        if not people:
             return True  # Listener remains loopback unless production preconditions pass.
         try:
             value = self.headers.get('Authorization', '')
             decoded = base64.b64decode(value.removeprefix('Basic '), validate=True).decode()
             user, supplied = decoded.split(':', 1)
-            return value.startswith('Basic ') and secrets.compare_digest(user.encode(), username.encode()) and secrets.compare_digest(password.encode(), supplied.encode())
+            # Every pair is compared, so the time taken does not tell which name exists.
+            matches = [secrets.compare_digest(user.encode(), name.encode()) & secrets.compare_digest(supplied.encode(), secret.encode())
+                       for name, secret in people.items()]
+            return value.startswith('Basic ') and any(matches)
         except (ValueError, UnicodeError):
             return False
 
@@ -307,13 +352,25 @@ class Handler(BaseHTTPRequestHandler):
         """Return 0 for an allowed request, otherwise the HTTP status of the refusal."""
         supplied = bool(self.headers.get('Authorization'))
         client = self.client_ip()
-        # ponytail: per-instance memory; count in cloud_rate_limits if guessing spreads across instances.
         if supplied and not AUTH_FAILURES.allow(client, limit=20, window=60, record=False):
             return 429
+        shared = supplied and shared_limits() and not public_path(path)
         if self.operator_ok(path):
+            if shared:
+                # A right password must not pass on an instance that never saw the wrong ones. The shared count
+                # is read once a minute per person and address, not on every request.
+                proof = (client, hashlib.sha256(self.headers['Authorization'].encode()).hexdigest())
+                if AUTH_OK.get(proof, 0) < time.time():
+                    if shared_auth_failures(client) >= 20:
+                        return 429
+                    if len(AUTH_OK) > 1000:
+                        AUTH_OK.clear()
+                    AUTH_OK[proof] = time.time() + 60
             return 0
         if supplied:
             AUTH_FAILURES.allow(client, limit=20, window=60)
+            if shared and shared_auth_failures(client, record=True) > 20:
+                return 429
         return 401
 
     def do_HEAD(self):
@@ -387,9 +444,15 @@ class Handler(BaseHTTPRequestHandler):
                       'registry_left': len(registry.seeds(cfg['city'], cfg['segment'], skip={n for n in (
                           research_quality._registry_number(item) for item in real + found) if n}, limit=10**6))}
             commercial = COMMERCE.state()
-            return self.reply(200, {'leads': leads, 'settings': cfg, 'events': events, 'search':search_status, 'search_jobs':jobs, 'research_funnel': funnel, 'commerce': commercial,
+            return self.reply(200, {'leads': [summary(lead) for lead in leads], 'settings': cfg, 'events': events, 'search':search_status, 'search_jobs':jobs, 'research_funnel': funnel, 'commerce': commercial,
                 'integrations': {'discovery': search_status['available'], 'whatsapp': False, 'payment': False,
                                  'database': storage, 'hosting': discovery.cloud_mode() and not operations.verify_production_config('0.0.0.0')}})
+        if re.fullmatch(r'/api/leads/[a-f0-9]+', path):
+            try:
+                with connect() as db:
+                    return self.reply(200, listed(get_lead(db, path.removeprefix('/api/leads/'))))
+            except ValueError as exc:
+                return self.reply(404, {'error': str(exc)})
         if path.startswith('/api/discovery/jobs/'):
             try:
                 return self.reply(200, DISCOVERY.read(path.removeprefix('/api/discovery/jobs/')))

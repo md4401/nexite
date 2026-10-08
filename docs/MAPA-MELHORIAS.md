@@ -396,6 +396,9 @@ Publicado em 8 de outubro de 2026 (commits `de1f015` e seguinte). Estes estados 
 | Telefone sem formatação no portal | **Sim.** |
 | Cópia semanal nunca restaurada | **Sim para o exercício.** `tools/restore_check.py` reconstruiu a primeira cópia real num banco temporário. Prazo de retenção e acesso continuam sem definição. |
 | URL do banco em dois lugares | **Sim, documentado** em `OPERACAO.md`. |
+| Resposta do painel passa do limite por volta de 650 cadastros | **Sim.** A lista vai resumida e o cadastro aberto é lido por inteiro em `/api/leads/<id>`. Numa cópia do banco local, 14 cadastros caíram de 92 KB para 22 KB; o limite passa para cerca de 2.000 cadastros. Paginar a lista continua sem fazer. |
+| Um único usuário e senha | **Sim para usuários nomeados.** `VITRINE_OPERATORS` aceita pares `nome:senha`; cada confirmação já guarda o nome de quem entrou. Nenhuma pessoa adicional foi configurada na hospedagem, e segundo fator não existe. |
+| Bloqueio de senhas erradas por instância | **Sim.** As tentativas erradas são contadas no banco; a senha certa também é recusada enquanto o endereço estiver bloqueado, em qualquer instância. Testado com banco local, não na hospedagem. |
 
 ## Referências externas conferidas nesta atualização
 

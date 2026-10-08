@@ -212,6 +212,50 @@ class CommerceHttpTests(unittest.TestCase):
         saved = post('edit', website_state='not_found', research_evidence='Conferência de teste')
         self.assertEqual(saved['research_by'], 'admin')
 
+    def test_list_is_a_summary_and_the_opened_business_is_read_in_full(self):
+        lead = self.add_lead('Barbearia Resumo', '11 98888-1111')
+        with server.connect() as db:
+            lead = server.get_lead(db, lead['id'])
+            lead['research_sources'] = [{'url': 'https://example.com/a', 'title': 'x' * 500}]
+            lead['discovery'] = {'commercial': {'score': 40, 'signals': ['a', 'b']}, 'details': [{'kind': 'price', 'value': 'y' * 500}]}
+            server.store_lead(db, lead)
+        listed = json.loads(self.request('GET', '/api/state', headers=self.admin_header())[2])['leads'][0]
+        self.assertEqual(listed['discovery'], {'commercial': {'score': 40}})
+        self.assertFalse({'research_sources', 'qualification'} & set(listed))
+        self.assertTrue({'facts', 'blockers', 'stage', 'revision', 'website_state'} <= set(listed))
+        status, _, body = self.request('GET', f"/api/leads/{lead['id']}", headers=self.admin_header())
+        full = json.loads(body)
+        self.assertEqual((status, full['research_sources'][0]['url'], len(full['discovery']['details'])), (200, 'https://example.com/a', 1))
+        self.assertIn('qualification', full)
+        self.assertEqual(self.request('GET', '/api/leads/abcdef', headers=self.admin_header())[0], 404)
+        self.assertEqual(self.request('GET', f"/api/leads/{lead['id']}")[0], 401)
+
+    def test_each_named_person_enters_with_their_own_password(self):
+        def status(pair):
+            return self.request('GET', '/api/state', headers={'Authorization': 'Basic ' + base64.b64encode(pair.encode()).decode()})[0]
+        with patch.dict(os.environ, {'VITRINE_OPERATORS': 'ana:senha-da-ana-123456, bia:curta\ncarla:senha:com-dois-pontos'}):
+            self.assertEqual([status(pair) for pair in ('ana:senha-da-ana-123456', 'carla:senha:com-dois-pontos', 'admin:local-test-password-123')], [200, 200, 200])
+            # One person's password does not open another's name, and a password under 16 characters is not accepted.
+            self.assertEqual([status(pair) for pair in ('ana:local-test-password-123', 'admin:senha-da-ana-123456', 'bia:curta')], [401, 401, 401])
+        self.assertEqual(status('ana:senha-da-ana-123456'), 401)
+
+    def test_wrong_passwords_seen_by_another_instance_lock_this_one(self):
+        server.AUTH_FAILURES = operations.RateLimiter()
+        self.addCleanup(setattr, server, 'AUTH_FAILURES', operations.RateLimiter())
+        self.addCleanup(server.AUTH_OK.clear)
+        with server.connect() as db:
+            db.execute('CREATE TABLE cloud_rate_limits (id TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires_at REAL NOT NULL)')
+        wrong = {'Authorization': 'Basic ' + base64.b64encode(b'admin:wrong-password').decode()}
+        with patch('server.shared_limits', return_value=True):
+            self.assertEqual(self.request('GET', '/api/state', headers=self.admin_header())[0], 200)
+            server.AUTH_OK.clear()
+            self.assertEqual({self.request('GET', '/api/state', headers=wrong)[0] for _ in range(20)}, {401})
+            # Another instance has no memory of those attempts; only the shared count can stop the right password there.
+            server.AUTH_FAILURES = operations.RateLimiter()
+            self.assertEqual(self.request('GET', '/api/state', headers=self.admin_header())[0], 429)
+            self.assertEqual(self.request('GET', '/api/state', headers=wrong)[0], 429)
+            self.assertEqual(self.request('GET', '/comece')[0], 200)
+
 
 if __name__ == '__main__':
     unittest.main()

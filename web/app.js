@@ -31,8 +31,16 @@ function notify(text, error = false) {
   const toast = $('#toast'); toast.textContent = text; toast.className = error ? 'show error' : 'show';
   clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.className = '', 5500);
 }
+async function loadLead(id) {
+  const full = await api(`/api/leads/${id}`);
+  state.leads = state.leads.map(l => l.id === id ? full : l);
+}
 async function refresh() {
-  state = await api('/api/state'); render();
+  state = await api('/api/state');
+  // The list is a summary; the business open in the dialog is read in full.
+  const open = $('#modal');
+  if (open?.open && state.leads.some(l => l.id === open.dataset.leadId)) await loadLead(open.dataset.leadId);
+  render();
 }
 function active() { return state.leads.filter(l => !l.archived); }
 function tag(lead) { return `<span class="tag ${lead.stage}">${esc(stages[lead.stage])}</span>${lead.demo ? '<span class="tag demo">Fictício</span>' : ''}${lead.intake && !lead.contact_allowed ? '<span class="tag">Pedido pelo formulário</span>' : ''}`; }
@@ -135,7 +143,7 @@ document.addEventListener('click', async event => {
     if (action==='close') return $('#modal').close();
     if (action==='new') return newModal();
     if (action==='import') return importModal();
-    if (action==='detail') return detail(id);
+    if (action==='detail') {await loadLead(id); return detail(id);}
     if (action==='navigate') {location.hash=page; return;}
     if (action==='stage') {filter=stage; location.hash='leads'; if(current==='leads') render(); return;}
     if (action==='filter') {filter=stage; render(); return;}
@@ -175,7 +183,7 @@ document.addEventListener('submit',async event=>{
       const file=fd.get('file'); if(file.size>1000000)throw new Error('Arquivo acima do limite de 1 MB.');
       result=await api('/api/import',{csv:await file.text()}); await refresh();
       openModal('Importação concluída',`<div class="import-result"><strong>${result.added}</strong><p>oportunidades cadastradas</p></div>${result.rejected.length?`<h3>Linhas não importadas</h3><ul class="blockers">${result.rejected.map(r=>`<li>Linha ${r.line}: ${esc(r.reason)}</li>`).join('')}</ul>`:'<p class="success-line">✓ Todas as linhas foram processadas.</p>'}<button class="button primary" data-action="close">Concluir</button>`);
-    } else if(kind==='new') {result=await api('/api/leads',payload); await refresh(); detail(result.id); notify('Oportunidade cadastrada.');}
+    } else if(kind==='new') {result=await api('/api/leads',payload); await refresh(); await loadLead(result.id); detail(result.id); notify('Oportunidade cadastrada.');}
     else {payload.revision=leadById(id).revision; if(kind==='fact')payload.verified=fd.has('verified'); if(kind==='consent')payload.allowed=fd.has('allowed'); await api(`/api/leads/${id}/${kind}`,payload); await refresh(); detail(id); notify('Registro salvo.');}
   } catch(error) {errorBox.textContent=error.message;}
   finally {button.disabled=false;}
