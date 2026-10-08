@@ -101,6 +101,6 @@ Durante a preparação, mantenha `VITRINE_LIVE=0` e a oferta sem aprovação. A 
 
 ## O que continua comigo
 
-A publicação inicial, conexão com o banco e configuração DNS do domínio da operação foram concluídas. A verificação HTTP/HTTPS após o novo deploy ainda está pendente. Continuam comigo a configuração técnica das integrações quando as credenciais estiverem disponíveis, homologação, backup externo, páginas de oferta/privacidade aprovadas e evolução do código. Também permanecem pendentes assinatura recorrente, provisionamento automático de domínio/hospedagem do cliente, campanhas por templates e operação em escala, conforme o escopo escolhido.
+A publicação inicial, conexão com o banco e configuração DNS do domínio da operação foram concluídas. O acesso HTTPS e o agendador no novo domínio foram validados. Continuam comigo a configuração técnica das integrações quando as credenciais estiverem disponíveis, homologação, backup externo, páginas de oferta/privacidade aprovadas e evolução do código. Também permanecem pendentes assinatura recorrente, provisionamento automático de domínio/hospedagem do cliente, campanhas por templates e operação em escala, conforme o escopo escolhido.
 
 Use o `.env` existente ou as variáveis privadas da hospedagem. Não substitua o arquivo atual por `.env.example`: isso apagaria configurações existentes. Senhas, tokens, segredos, documentos e dados bancários não devem ser enviados nesta conversa.
