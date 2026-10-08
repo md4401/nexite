@@ -695,8 +695,12 @@ def extract_public_page(text, url, name, city, trusted=False):
         if isinstance(geo,dict) and geo.get('latitude') and geo.get('longitude'):
             stated('location',f"{geo['latitude']}, {geo['longitude']}")
         payment=node.get('paymentAccepted')
-        stated('payment',', '.join(str(item) for item in payment) if isinstance(payment,list) else payment if isinstance(payment,str) else '')
-        stated('price_range',node.get('priceRange') if isinstance(node.get('priceRange'),str) else '')
+        payment=', '.join(str(item) for item in payment) if isinstance(payment,list) else payment if isinstance(payment,str) else ''
+        for english,portuguese in (('credit card','cartão de crédito'),('debit card','cartão de débito'),('cash','dinheiro')):
+            payment=re.sub(english,portuguese,payment,flags=re.I)
+        stated('payment',payment)
+        price_range=node.get('priceRange') if isinstance(node.get('priceRange'),str) else ''
+        stated('price_range',re.sub(r'^BRL\s*(\d+)\s*-\s*(\d+)$',r'R$  a ',price_range.strip()))
         staff=node.get('employee')
         if isinstance(staff,list) and staff:
             stated('team',f'{len(staff)} profissionais')  # the count only; names of people are not collected
