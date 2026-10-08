@@ -28,6 +28,8 @@ import providers
 import operations
 import research_schedule
 import database
+import registry
+import research_quality
 from envconfig import load_env, save_env_value
 
 ROOT = Path(__file__).resolve().parent
@@ -368,7 +370,10 @@ class Handler(BaseHTTPRequestHandler):
                       'eligible': sum(r['site_filter']['eligible'] for r in found), 'imported': sum(bool(r.get('lead_id')) for r in found),
                       'confirmed': sum(any(f['verified'] for f in lead['facts']) for lead in real), 'preview': sum(lead['preview_current'] for lead in real),
                       # The operator's own check of digital presence is the measure of how often "no site" was wrong.
-                      'reviewed': len(checked), 'had_site': sum(lead['website_state'] == 'exists' for lead in checked)}
+                      'reviewed': len(checked), 'had_site': sum(lead['website_state'] == 'exists' for lead in checked),
+                      # Registry businesses still to research; when it reaches zero the batches fall back to listings and word search.
+                      'registry_left': len(registry.seeds(cfg['city'], cfg['segment'], skip={n for n in (
+                          research_quality._registry_number(item) for item in real + found) if n}, limit=10**6))}
             commercial = COMMERCE.state()
             return self.reply(200, {'leads': leads, 'settings': cfg, 'events': events, 'search':search_status, 'search_jobs':jobs, 'research_funnel': funnel, 'commerce': commercial,
                 'integrations': {'discovery': search_status['available'], 'whatsapp': False, 'payment': False,
@@ -715,6 +720,34 @@ class Handler(BaseHTTPRequestHandler):
             lead['approval'] = None
             lead['proposal'] = None
             event(db,lead['id'],f"{lead['name']}: sugestão confirmada ({FIELDS[fact['field']]})")
+        elif action == 'rename':
+            name = ' '.join(str(data.get('name', '')).split())[:160]
+            if len(name) < 2:
+                raise ValueError('Informe o nome do comércio.')
+            if (name.casefold(), lead['city'].casefold()) in lead_keys(db) - {(lead['name'].casefold(), lead['city'].casefold())}:
+                raise ValueError('Esse nome já está cadastrado nessa cidade.')
+            # The sources confirmed the previous spelling; the new one has to be checked again.
+            for fact in lead['facts']:
+                if fact['field'] == 'name' and fact['value'].casefold() == lead['name'].casefold():
+                    fact.update(value=name, verified=False)
+            event(db, lead['id'], f"{lead['name']}: nome corrigido para {name}")
+            lead['name'] = name
+            lead['content_version'] += 1
+            lead['approval'] = None
+            lead['proposal'] = None
+        elif action == 'confirm-menu':
+            # The service menu of a profile the business keeps itself: one check of that page covers the list.
+            menu = [fact for fact in lead['facts'] if fact['field'] == 'services' and not fact['verified']
+                    and fact.get('confidence') == 'cardápio do perfil; conferir']
+            if not menu:
+                raise ValueError('Não há serviços de perfil próprio aguardando confirmação.')
+            for fact in menu:
+                fact.update(verified=True, confirmed_at=now())
+            rate_source(db, menu[0]['source'], True)
+            lead['content_version'] += 1
+            lead['approval'] = None
+            lead['proposal'] = None
+            event(db, lead['id'], f"{lead['name']}: {len(menu)} serviços do perfil confirmados pelo operador")
         elif action == 'confirm-corroborated':
             groups = {}
             for group in qualification.evaluate(lead)['corroborated_suggestions']:
@@ -774,7 +807,7 @@ class Handler(BaseHTTPRequestHandler):
             event(db, lead['id'], f"{lead['name']}: " + ('arquivada' if lead['archived'] else 'restaurada'))
         else:
             raise ValueError('Ação inválida.')
-        if action in ('fact', 'remove-fact', 'confirm-fact', 'confirm-corroborated', 'edit') and settings(db)['auto_preview'] and not blockers(lead) and not preview_current(lead):
+        if action in ('fact', 'remove-fact', 'confirm-fact', 'confirm-corroborated', 'confirm-menu', 'rename', 'edit') and settings(db)['auto_preview'] and not blockers(lead) and not preview_current(lead):
             make_preview(db, lead)
         store_lead(db, lead)
         return enriched(lead)

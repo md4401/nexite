@@ -45,6 +45,11 @@ def seeds(city, segment, neighborhood='', skip=(), limit=5):
     rows = [row for row in load(research_quality._city_key(city), segment_key(segment))
             if row['cnpj'] not in skip and row['number'].isdigit() and research_quality._tokens(row['name'])]
     rows.sort(key=lambda row: (bool(wanted) and wanted not in research_quality._normalize(row['district']), row['since'] or '9', row['cnpj']))
+    # A company re-registered at the same door is one business; it used to take two places in a batch.
+    doors = {}
+    for row in rows:
+        doors.setdefault((research_quality._normalize(row['name']), research_quality._normalize(row['street']), row['number']), row)
+    rows = list(doors.values())
     return [{'name': row['name'].title(), 'sources': [], '_seed_key': 'cnpj:' + row['cnpj'],
              'registry': {'cnpj': row['cnpj'], 'name': row['name'], 'address': address(row, city),
                           'phone': row['phone'], 'since': row['since']}} for row in rows[:limit]]

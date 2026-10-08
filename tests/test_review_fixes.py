@@ -156,6 +156,27 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(discovery.head_office('05506560000217'), '05506560000136')
         self.assertEqual(discovery.head_office('05506560000136'), '05506560000136')
 
+    def test_operator_can_correct_the_name_and_confirm_a_profile_menu_at_once(self):
+        with server.connect() as db:
+            lead = server.new_lead(db, {'name': 'Brunos Unidade Osasco', 'city': 'Osasco'})
+            other = server.new_lead(db, {'name': 'Barbearia Vizinha', 'city': 'Osasco'})
+            lead['facts'] = [{'id': 'n1', 'field': 'name', 'value': 'Brunos Unidade Osasco', 'source': PROFILE, 'verified': True, 'at': server.now()}] + [
+                {'id': f's{i}', 'field': 'services', 'value': value, 'source': PROFILE, 'verified': False, 'at': server.now(), 'confidence': confidence}
+                for i, (value, confidence) in enumerate([('Corte', 'cardápio do perfil; conferir'), ('Barba', 'cardápio do perfil; conferir'), ('Manicure', 'trecho indexado')])]
+            server.store_lead(db, lead)
+        with self.assertRaisesRegex(ValueError, 'já está cadastrado'):
+            self.act(lead['id'], 'rename', name=other['name'])
+        self.act(lead['id'], 'rename', name="  Bruno's   Barbearia ")
+        self.act(lead['id'], 'confirm-menu')
+        with server.connect() as db:
+            saved = server.get_lead(db, lead['id'])
+        self.assertEqual(saved['name'], "Bruno's Barbearia")
+        # The old confirmation was about the old spelling; the menu confirmation leaves the snippet guess pending.
+        self.assertEqual([(f['id'], f['value'], f['verified']) for f in saved['facts']],
+                         [('n1', "Bruno's Barbearia", False), ('s0', 'Corte', True), ('s1', 'Barba', True), ('s2', 'Manicure', False)])
+        with self.assertRaisesRegex(ValueError, 'Não há serviços'):
+            self.act(lead['id'], 'confirm-menu')
+
 
 if __name__ == '__main__':
     unittest.main()

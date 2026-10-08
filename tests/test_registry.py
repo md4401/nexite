@@ -180,6 +180,15 @@ class RegistryTests(unittest.TestCase):
         self.assertNotIn('barbeariasigmas.com', candidate.get('dead_hosts', []))
         self.assertEqual(research_quality.site_assessment(candidate, 'Osasco')['status'], 'possible_site')
 
+    def test_company_registered_twice_at_the_same_door_is_one_seed(self):
+        extra = ('55555555000105,BARBEARIA NAVALHA DE OURO,RUA DAS FLORES,100,,CENTRO,06010000,,20200101\n'
+                 '66666666000106,BARBEARIA NAVALHA DE OURO,RUA DO COMERCIO,9,,CENTRO,06010000,,20210101\n')
+        (Path(self.temp.name) / 'osasco-barbearias.csv').write_text(CSV + extra, encoding='utf-8')
+        registry.load.cache_clear()
+        seeds = [(seed['name'], seed['registry']['cnpj']) for seed in registry.seeds('Osasco', 'Barbearias', limit=9)]
+        # Same name at another address is another unit and stays; the re-registration at the same door does not.
+        self.assertEqual([number for name, number in seeds if name == 'Barbearia Navalha De Ouro'], ['11111111000101', '66666666000106'])
+
     def test_domain_labels_need_a_distinctive_name(self):
         self.assertEqual(discovery.domain_labels('Barbearia Navalha de Ouro'),
                          ['barbearianavalhadeouro', 'navalhadeouro', 'barbearianavalhaouro', 'navalhaouro'])

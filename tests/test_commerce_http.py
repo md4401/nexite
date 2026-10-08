@@ -181,8 +181,9 @@ class CommerceHttpTests(unittest.TestCase):
     def test_panel_state_reports_the_research_funnel(self):
         status, _, body = self.request('GET', '/api/state', headers=self.admin_header())
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)['research_funnel'],
-                         {'researched': 0, 'identity': 0, 'eligible': 0, 'imported': 0, 'confirmed': 0, 'preview': 0, 'reviewed': 0, 'had_site': 0})
+        funnel = json.loads(body)['research_funnel']
+        self.assertGreaterEqual(funnel.pop('registry_left'), 0)
+        self.assertEqual(funnel, {'researched': 0, 'identity': 0, 'eligible': 0, 'imported': 0, 'confirmed': 0, 'preview': 0, 'reviewed': 0, 'had_site': 0})
 
     def test_panel_can_advance_its_own_search_when_hosted(self):
         headers = {**self.admin_header(), 'Content-Type': 'application/json', 'X-Vitrine-Request': '1'}
