@@ -1,0 +1,14 @@
+{
+ "source": "Receita Federal \u2014 Dados Abertos CNPJ",
+ "month": "2026-09",
+ "city": "OSASCO",
+ "uf": "SP",
+ "segment": "petshops",
+ "cnae_prefixes": [
+  "4789004",
+  "9609208"
+ ],
+ "trade_name_pattern": "PET ?SHOP|\\bPETS?\\b|BANHO E TOSA",
+ "rows": 101,
+ "generated_at": "2026-10-08T08:33:31.644863+00:00"
+}
