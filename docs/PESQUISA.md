@@ -1,5 +1,7 @@
 # Pesquisa automática de negócios
 
+Revisado no código local em 8 de outubro de 2026. Resultados reais citados são registros anteriores; esta revisão não testa credenciais nem disponibilidade dos provedores.
+
 A tela **Buscar negócios** consulta a internet por cidade, segmento e bairro. Executa uma pesquisa em segundo plano, mostra progresso e registra o histórico em SQLite local ou no Neon em produção.
 
 ## Disponível sem chave
@@ -17,7 +19,7 @@ A tela **Buscar negócios** consulta a internet por cidade, segmento e bairro. E
 - Conferência por nome, cidade e endereço completo ou Place ID compatível. Nome/cidade e telefone isolado não autorizam fusão de unidades; correspondências ambíguas ficam pendentes. Nomes genéricos e publicações sociais são descartados como candidatos.
 - Evidências web válidas podem ser reaproveitadas por até 7 dias, mantendo fonte e data originais. A opção de atualização completa ignora o reaproveitamento entre pesquisas. Consultas iguais dentro do lote são deduplicadas; erros não entram no cache.
 - Intervalo de consultas coordenado entre workers pelo banco existente, espera progressiva para falhas temporárias e suspensão da fonte no lote após bloqueio de acesso.
-- Pesquisa diária alterna Centro, Presidente Altino, Bela Vista, Vila Yara e Quitaúna em Osasco, usando o histórico completo. Outras cidades usam busca geral.
+- Pesquisa diária alterna Centro, Presidente Altino, Bela Vista, Vila Yara e Quitaúna em Osasco, usando o histórico retido. O worker da nuvem preserva até 30 pesquisas recentes, além das pesquisas ainda ativas. Outras cidades usam busca geral.
 
 Motores públicos podem retornar resultados incompletos, limitar requisições ou ficar indisponíveis. O histórico mostra falhas por fonte. Ausência de resultados não prova ausência de site. O operador precisa conferir a unidade correta e possíveis conflitos.
 
@@ -39,11 +41,13 @@ Em pesquisas v2 concluídas, **Retomar inconclusivos** refaz somente os candidat
 
 Quando `datasets/<cidade>-<segmento>.csv` existe, a pesquisa parte dele em vez de procurar nomes na web. Há extrato para dois segmentos: barbearias e pet shops (classes CNAE de comércio para animais de estimação e de banho e tosa, com "pet", "pet shop" ou "banho e tosa" no nome fantasia). O segmento digitado na busca ("Barbearias", "petshop", "Pet shops") escolhe o arquivo. As demais etapas da operação (qualificação, layouts e formulário público) continuam restritas ao piloto de barbearias. Cada arquivo é um extrato dos dados abertos de CNPJ da Receita Federal. No de barbearias: registros ativos da cidade na classe CNAE 96.02 (cabeleireiros e outros tratamentos de beleza, como atividade principal ou secundária) cujo nome fantasia contém "barbearia", "barber" ou "barbeiro". Traz CNPJ, nome fantasia, endereço, telefone e data de abertura; não traz razão social nem e-mail. `tools/build_registry.py` gera o extrato e o workflow `registry.yml` o refaz mensalmente.
 
+Os arquivos incluídos registram 34 barbearias e 101 pet shops de Osasco, extraídos da base de setembro de 2026 em 8 de outubro de 2026. Os metadados em `datasets/*.json` identificam a origem e o mês; isso não comprova funcionamento atual de cada comércio.
+
 Um negócio vindo do cadastro tem a identidade aceita pelo próprio registro, com confiança alta, e dispensa a consulta de identidade. A ordem é: bairro pedido primeiro, depois os mais antigos. Negócios já pesquisados ou cadastrados não se repetem. Esgotado o extrato, a pesquisa volta a procurar na web. Em uma amostra de um décimo da base de setembro de 2026, só 14 de 212 registros ativos do ramo em Osasco tinham nome fantasia; os demais (em geral MEIs) não aparecem no extrato e continuam dependendo da busca na web. Nome, endereço e telefone do cadastro entram como sugestões pendentes, como qualquer outra fonte.
 
 ## Perfis de agendamento como ponto de partida
 
-Depois do cadastro oficial, a pesquisa completa o lote com perfis da listagem de barbearias da cidade no Booksy (hoje só Osasco está mapeada em `BOOKING_LISTINGS`). O perfil é mantido pelo próprio negócio e traz endereço, horários, serviços e telefone; por isso um perfil lido sustenta a identidade mesmo com nome curto. Em um lote real de quatro perfis no ambiente local, três foram importados como sugestão. A plataforma publica no perfil um endereço de site presumido que muitas vezes não existe: um link para domínio inexistente deixa de contar como possível site.
+Depois do cadastro oficial, a pesquisa completa o lote com perfis da listagem de barbearias da cidade no Booksy (hoje só Osasco está mapeada em `LISTINGS`). O perfil é mantido pelo próprio negócio e traz endereço, horários, serviços e telefone; por isso um perfil lido sustenta a identidade mesmo com nome curto. Em um lote real de quatro perfis no ambiente local, três foram importados como sugestão. A plataforma publica no perfil um endereço de site presumido que muitas vezes não existe: um domínio `.com.br` confirmado como livre pelo registro deixa de contar como possível site. Falha de leitura de uma página, timeout ou bloqueio não comprovam inexistência de um domínio `.com`.
 
 ## Sinais do negócio e do site
 
@@ -57,16 +61,35 @@ Depois do cadastro oficial, a pesquisa completa o lote com perfis da listagem de
 Ficam desligadas até a chave existir nas variáveis privadas (`.env.example` lista os nomes). Foram testadas apenas com respostas simuladas; nenhuma foi exercitada contra o serviço real.
 
 - `BRAVE_SEARCH_API_KEY`: busca paga usada só quando o provedor gratuito falha.
-- `ANTHROPIC_API_KEY`: um modelo lê a página quando os padrões fixos não acharam endereço ou serviços. Só entra o que estiver literalmente no texto da página; o resultado continua sendo sugestão pendente.
+- `ANTHROPIC_API_KEY`: um modelo lê a página quando os padrões fixos não acharam endereço ou serviços. Só entra o que estiver literalmente no texto da página; o resultado continua sendo sugestão pendente. `NEXITE_LLM_MODEL` permite escolher o modelo; o padrão é `claude-haiku-4-5`, que ainda precisa estar disponível na conta.
 - `INSTAGRAM_ACCESS_TOKEN` e `INSTAGRAM_USER_ID`: leitura do perfil comercial pela API oficial (bio, site e seguidores). O perfil passa a valer como fonte própria lida.
+
+## Guia local como terceira fonte de partida
+
+Esgotados o cadastro oficial e os perfis de agendamento, o lote é completado com a listagem de barbearias da cidade no guia Solutudo (63 entradas em Osasco na conferência de 8 de outubro de 2026). Um negócio que já apareceu no agendamento não é repetido. A entrada do guia é de terceiros: para sustentar a identidade, o nome precisa ter ao menos duas palavras distintivas ou outro site precisa concordar no endereço.
+
+## O que a pesquisa lê e como apresenta
+
+- **Perfil de agendamento lido por inteiro:** o cardápio de serviços com preços, a nota com o número de avaliações, os horários e o endereço vêm dos dados estruturados do perfil. Os horários saem em português ("Terça a sexta: 09:00–19:00").
+- **Endereço em uma forma só:** partes repetidas e "nº" são removidos e o CEP vai para o fim. Quando a página declara o próprio endereço, um endereço solto no texto dela (em geral de um vizinho) é ignorado. Dois endereços são a mesma unidade quando rua, número e sala coincidem, qualquer que seja a redação.
+- **Fontes encontradas nas últimas consultas também são lidas.** Antes ficavam só listadas; em produção isso deixava cadastros sem serviços nem horário.
+- **Guias fora da lista conhecida** são reconhecidos pela palavra no endereço do site ("guia", "lista", "encontra"...) ou por um número de entrada no fim do caminho, e não contam como site do negócio.
+
+## Sinal de atividade e domínios pelo CNPJ
+
+- Um registro ativo no cadastro oficial não prova que o negócio está aberto. Se nenhuma referência pública atual aparece, o resultado fica inconclusivo para conferência humana e não é importado.
+- Para negócios vindos do cadastro, o registro.br informa quantos domínios `.br` a empresa possui, consultando o CNPJ do estabelecimento e o da matriz. Nenhum domínio reforça "sem site"; um ou mais vira "possível site" mesmo que o endereço não se pareça com o nome do negócio.
+- Um endereço `.com` só conta como inexistente quando o nome não existe no DNS. Lentidão, bloqueio ou falha temporária de DNS não removem a evidência de possível site.
 
 ## Conferência direta de domínios
 
-Além das duas consultas de busca, a pesquisa testa até oito endereços prováveis montados a partir do nome (por exemplo `navalhadeouro.com.br` e `.com`). Para `.com.br`, consulta o registro.br: domínio livre conta como conferido; domínio registrado no mesmo CNPJ do negócio confirma site próprio; domínio de outro titular só conta se a página publicada for sobre o negócio na cidade, e nesse caso vira "possível site" para conferência. Se o registro.br estiver indisponível, a conferência é interrompida sem alterar o resultado das consultas.
+Além das duas consultas de busca, a pesquisa testa até oito endereços prováveis montados a partir do nome (por exemplo `navalhadeouro.com.br` e `.com`). Para `.com.br`, consulta o registro.br: domínio livre conta como conferido; domínio registrado na mesma raiz de CNPJ do negócio confirma site próprio; domínio de outro titular só conta se a página publicada for sobre o negócio na cidade, e nesse caso vira "possível site" para conferência. Se o registro.br estiver indisponível, a conferência é interrompida sem alterar o resultado das consultas. Falhas ao abrir `.com` ficam indisponíveis e não removem evidências de possível site. Essas verificações têm seu próprio teto de oito domínios; o contador de consultas da metabusca não inclui todas as requisições HTTP auxiliares.
+
+Uma página pública lida com nome, cidade e endereço numerado do comércio pode indicar possível site mesmo quando o domínio tem outro nome. Esse indício exige conferência e impede a importação como comércio sem site; não confirma propriedade. Diretórios e plataformas conhecidos continuam excluídos desse indício. Falhas de DNS durante a leitura também não comprovam inexistência.
 
 ## Google Maps direto
 
-O conector usa **Places API (New), Text Search**, com máscara de campos e paginação (até 3 páginas, no máximo 60 resultados da API por consulta). O endpoint local de detalhes consulta telefone, site, horário e avaliação sob demanda; esses campos podem gerar cobrança diferente no fornecedor. A chave pode ser configurada no campo de senha da tela Buscar negócios. Ela fica somente na memória do servidor até reiniciar e não retorna nas respostas da API local.
+O conector usa **Places API (New), Text Search**, com máscara de campos e paginação (até 3 páginas, no máximo 60 resultados da API por consulta). O endpoint local de detalhes consulta telefone, site, horário e avaliação sob demanda; esses campos podem gerar cobrança diferente no fornecedor. A chave pode ser configurada no campo de senha da tela Buscar negócios. No ambiente local, o painel salva a chave no arquivo privado `.env` e atualiza o processo; ela não retorna nas respostas da API. Na hospedagem, configure `GOOGLE_MAPS_API_KEY` nas variáveis privadas do projeto, sem depender de arquivos temporários.
 
 Para configuração persistente pelo ambiente, defina `GOOGLE_MAPS_API_KEY` antes de iniciar o servidor. Ative a Places API no projeto Google Cloud correspondente e restrinja a chave às APIs necessárias. A disponibilidade da chave é mostrada no painel; a conexão é verificada na próxima consulta. O aplicativo não cria conta, ativa faturamento nem configura quotas do projeto Google.
 
@@ -85,7 +108,7 @@ Ou execute `Iniciar-Vitrine.cmd`, que prefere o ambiente `.venv` quando existent
 ## Uso
 
 1. Abra Buscar negócios e escolha cidade, segmento, bairro opcional e fontes.
-2. Escolha entre 3 e 100 negócios. O padrão é 6; é um teto de candidatos, não uma garantia de quantidade. Em “Ampliar a pesquisa”, ajuste bairros, páginas por negócio (1–16; padrão 12), páginas de resultados (1–3; padrão 2) e orçamento de consultas (10–500; padrão 500).
+2. No painel, escolha um dos lotes entre 3 e 100 negócios; o padrão é 5. A API também aceita um candidato para pesquisar um cadastro existente. É um teto de candidatos, não garantia de quantidade. Em “Ampliar a pesquisa”, ajuste bairros, páginas por negócio (1–16; padrão 6), páginas de resultados (1–3; padrão 1) e orçamento de consultas (10–500; padrão 60).
 3. Mantenha “Adicionar os resultados ao painel automaticamente” para cadastrar os achados com informações pendentes. Desmarque para revisar os resultados antes de importar individualmente.
 4. Acompanhe progresso, resultados e observações. Cancele se necessário. Resultados já cadastrados são mantidos ao cancelar. Novas pesquisas entram na fila; use “Retomar pesquisa” nas canceladas, interrompidas ou com falha. A retomada evita processar de novo os resultados já concluídos e concede outro orçamento de consultas igual ao configurado.
 5. Abra “Dados encontrados e conferência” para ver cobertura, informações não localizadas, consultas realizadas, contatos, preços, concordâncias, divergências e páginas indisponíveis. Depois abra a oportunidade. Confira fontes, identidade e unidade; confirme individualmente as informações que verificou. Avalie a presença digital e salve sua evidência.

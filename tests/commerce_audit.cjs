@@ -19,6 +19,8 @@ const child = spawn(process.env.VITRINE_PYTHON || 'python', [process.env.VITRINE
   env:{
     ...process.env,
     VITRINE_DB:dbPath,
+    NEXITE_DATABASE_URL:'',
+    DATABASE_URL:'',
     VITRINE_LIVE:'0',
     VITRINE_PUBLIC_BASE:'',
     VITRINE_WHATSAPP_NUMBER:'',

@@ -109,7 +109,7 @@ def render_site(lead: Mapping[str, object], final: bool = False) -> str:
     facts = _confirmed_facts(lead)
     name = facts["name"][0]
     address = facts["address"][0]
-    services = facts["services"]
+    services = list({_normalized(service): service for service in reversed(facts["services"])}.values())[::-1]
     hours = facts.get("hours", [])
     phones = facts.get("phone", [])
     layout = lead.get("layout", "classic")
@@ -159,7 +159,7 @@ def render_site(lead: Mapping[str, object], final: bool = False) -> str:
 .service h3{{font-size:20px;margin:0}}.visit h2{{font:400 27px/1.15 Georgia,serif;margin:4px 0 12px}}
 .visit p{{margin:8px 0}}.visit a{{color:var(--accent)}}footer{{padding:26px 0 38px;color:var(--muted);font:12px Arial,sans-serif;border-top:1px solid #d8dbd9}}
 a:focus-visible{{outline:3px solid var(--accent);outline-offset:4px}}
-@media(max-width:650px){{.shell{{padding-left:6vw;padding-right:6vw}}.topbar{{gap:16px}}.brand{{font-size:15px}}.hero{{padding:54px 0}}.hero-mark{{display:none}}.visit{{grid-template-columns:1fr}}.editorial .services{{grid-template-columns:1fr}}}}
+@media(max-width:650px){{.shell{{padding-left:6vw;padding-right:6vw}}.topbar{{gap:16px}}.brand{{font-size:15px}}.hero{{padding:54px 0;display:block}}.hero-mark{{display:none}}.visit{{grid-template-columns:1fr}}.editorial .services{{grid-template-columns:1fr}}}}
 @media(prefers-reduced-motion:reduce){{html{{scroll-behavior:auto}}}}
 </style></head><body class="{safe_layout} layout-{safe_layout}">
 {banner_html}<div class="shell"><nav class="topbar"><strong class="brand">{safe_name}</strong><a href="#servicos">Serviços ↗</a></nav>

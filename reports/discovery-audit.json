@@ -3,8 +3,8 @@
   "checks": [
     "Advanced fields, connection details and history stay collapsed by default",
     "Configurable 100-business batches, neighborhoods and search depth",
-    "Search job progress, four source references and automatic import",
-    "Deeper defaults, coverage gaps and completed-query dossier",
+    "Search job progress, source references and automatic import",
+    "Bounded defaults, coverage gaps and completed-query dossier",
     "Public-page contacts, prices, image references and cross-domain evidence displayed",
     "Suggested facts require confirmation and do not authorize contact",
     "1440px search page: no overflow",
@@ -12,9 +12,9 @@
     "Repeat research preserves confirmed facts and avoids duplicate leads",
     "Job cancellation works",
     "Cancelled research resumes without duplicate registration",
-    "Barbearia Portal: hidden from opportunities and not automatically imported",
-    "Shared-provider limitation and readable failure reason displayed",
-    "Barbearia Inconclusiva: hidden from opportunities and not automatically imported"
+    "Barbearia Portal: excluded from eligible filter and not automatically imported",
+    "Readable search failure reason displayed",
+    "Barbearia Inconclusiva: excluded from eligible filter and not automatically imported"
   ],
   "errors": [],
   "viewports": [

@@ -6,6 +6,8 @@ import unicodedata
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
+import research_quality
+
 
 SINGLE_FIELDS = ('name', 'address', 'phone', 'hours')
 
@@ -20,6 +22,24 @@ def _key(field, value):
     if field == 'phone':
         return re.sub(r'\D', '', str(value or ''))
     return _normalize(value)
+
+
+def _match_key(field, value):
+    """Looser key for "do two sources say the same thing": street and number, or the phone digits."""
+    if field == 'address':
+        return research_quality._street_key(value) or _normalize(value)
+    if field == 'phone':
+        return research_quality._phone_key(value)
+    return _normalize(value)
+
+
+def automatic_site_check(lead, now=None):
+    """True while the staged research holds a current "no site of its own found" verdict."""
+    discovery = lead.get('discovery') if isinstance(lead.get('discovery'), dict) else {}
+    verdict = discovery.get('site_verdict')
+    verdict = verdict.get('status') if isinstance(verdict, dict) else verdict
+    expiry, current = _instant(discovery.get('site_expires_at') or ''), _instant(now)
+    return bool(discovery.get('workflow_version') == 2 and verdict == 'no_site_found' and expiry and current and expiry > current)
 
 
 def _hostname(source):
@@ -130,7 +150,7 @@ def evaluate(lead, now=None):
     for fact in pending:
         field = fact.get('field')
         value = str(fact.get('value') or '').strip()
-        key = _key(field, value) if field and value else ''
+        key = _match_key(field, value) if field and value else ''
         host = _hostname(fact.get('source'))
         if key and host:
             group = suggestions.setdefault((field, key), {'field': field, 'value': value, 'sources': []})

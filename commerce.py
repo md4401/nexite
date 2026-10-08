@@ -30,10 +30,10 @@ def phone(value):
     return digits
 
 
-def amount(value):
+def amount(value, allow_zero=False):
     try:
         value = Decimal(str(value))
-        if not value.is_finite() or value <= 0 or value > 100000:
+        if not value.is_finite() or value < 0 or (value == 0 and not allow_zero) or value > 100000:
             raise ValueError()
         if value != value.quantize(Decimal('.01')):
             raise ValueError()
@@ -203,6 +203,27 @@ class CommerceService:
                              [('name', lead['name']), ('address', address), ('phone', normalized)] + [('services', s) for s in services]]
             self.store_lead(db, lead)
         return self.portal(lead['id'])
+
+    def verify_manually(self, lead_id, evidence):
+        """The operator confirms a form request by another channel while the official WhatsApp is not connected."""
+        evidence = str(evidence or '').strip()[:2000]
+        if len(evidence) < 12:
+            raise ValueError('Registre como e quando o responsável confirmou os dados e a autorização.')
+        with self.connect() as db:
+            lead = self.get_lead(db, lead_id)
+            if lead.get('archived') or lead.get('demo') or not lead.get('intake'):
+                raise ValueError('Disponível apenas para pedidos recebidos pelo formulário.')
+            if not db.execute('UPDATE commerce_portals SET verified_at=? WHERE lead_id=? AND verified_at IS NULL', (now(), lead_id)).rowcount:
+                raise ValueError('Este pedido já foi validado.')
+            lead['consent'] = {'allowed': True, 'at': now(), 'evidence': CONSENT_TEXT + ' Confirmado pelo operador: ' + evidence, 'source': 'operator_manual'}
+            for fact in lead['facts']:
+                if fact.get('origin') == 'customer_intake':
+                    fact.update(verified=True, confirmed_at=now(), source='Declaração do responsável confirmada pelo operador')
+            lead['content_version'] += 1
+            self.store_lead(db, lead)
+            self.enqueue(db, lead)
+            self.event(db, lead_id, 'Pedido do formulário validado manualmente pelo operador')
+        return {'ok': True}
 
     def approve(self, token, data):
         with self.connect() as db:
@@ -578,7 +599,7 @@ class CommerceService:
 
 
 def page(title, content):
-    return '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><link rel="icon" href="data:,"><title>' + html.escape(title) + '</title><style>body{margin:0;background:#f5f7f6;color:#233b32;font:16px/1.6 system-ui}main{max-width:680px;margin:40px auto;padding:24px}h1{line-height:1.15}label{display:block;margin:16px 0}input,textarea,button{font:inherit;box-sizing:border-box;padding:12px;border:1px solid #d0d9d3;border-radius:8px;width:100%}input[type=checkbox]{width:auto}button,.button{background:#245b4e;color:white;padding:12px 20px;display:inline-block;border-radius:8px}a{color:#245b4e}small{display:block;color:#5d6d65}.notice{background:white;padding:20px;border-radius:12px}iframe{width:100%;height:520px;border:1px solid #d0d9d3}</style><main><small>NEXITE · Sites para barbearias de Osasco</small><h1>' + html.escape(title) + '</h1>' + content + '</main></html>'
+    return '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><link rel="icon" href="data:,"><title>' + html.escape(title) + '</title><style>:root{color-scheme:dark}body{margin:0;background:#000;color:#fff;font:16px/1.6 system-ui}main{max-width:680px;margin:40px auto;padding:24px}h1{line-height:1.15}label{display:block;margin:16px 0}input,textarea,button{font:inherit;box-sizing:border-box;padding:12px;border:1px solid #1f5a30;border-radius:8px;width:100%;background:#000;color:#fff}input[type=checkbox]{width:auto;accent-color:#00ff41}button,.button{background:#00ff41;color:#000;font-weight:600;padding:12px 20px;display:inline-block;border-radius:8px}a{color:#00ff41}small{display:block;color:#ffffffa8}.notice{background:#0a0a0a;border:1px solid #16321e;padding:20px;border-radius:12px}iframe{width:100%;height:520px;border:1px solid #1f5a30}</style><main><small>NEXITE · Sites para barbearias de Osasco</small><h1>' + html.escape(title) + '</h1>' + content + '</main></html>'
 
 
 def intake_page(csrf):
@@ -601,7 +622,7 @@ def portal_page(service, token):
             link = 'https://wa.me/' + business_phone + '?text=' + quote('NEXITE ' + token)
             body += '<div class="notice"><p>Confirme seu telefone enviando a mensagem preparada para a Nexite.</p><a href="' + esc(link) + '">Confirmar pelo WhatsApp ↗</a></div>'
         else:
-            body += '<div class="notice">A validação por WhatsApp ficará disponível quando a Nexite configurar o canal. Seu cadastro foi recebido e nenhuma mensagem foi enviada.</div>'
+            body += '<div class="notice">Seu cadastro foi recebido. A Nexite vai confirmar seus dados pelo telefone informado antes de gerar a demonstração. Nenhuma mensagem automática foi enviada.</div>'
     body += '<h2>Seus dados</h2><ul>' + ''.join('<li>' + esc(f['value']) + (' · aguardando confirmação' if not f.get('verified') else '') + '</li>' for f in lead['facts']) + '</ul>'
     if issues:
         body += '<p>Estamos aguardando a conferência dos dados antes de gerar a demonstração.</p>'

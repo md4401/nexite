@@ -88,6 +88,9 @@ def source_kind(url: str, title: str = "") -> str:
     if not _is_directory(host) and _domain_matches(title, url):
         return "web"
     path = urlsplit(url).path.lower()
+    # Guides outside the known list still look like guides: the word in the host, or an entry number ending the address.
+    if re.search(r"guia|lista|catalogo|encontr|apontador|empresas|cnpj|negocios|classificados", host) or re.search(r"-\d{4,}/?$", path):
+        return "directory"
     if (_is_directory(host) or host.startswith(("maps.", "search.")) or "/maps/" in path
             or re.search(r"/(?:empresas?|negocios?|estabelecimentos?|diretorios?|profiles?|profile|site)/", path)):
         return "directory"
@@ -141,6 +144,15 @@ def _street_key(value: object) -> str:
             street = [w for w in words[:index] if w not in ("n", "no", "numero")]
             return " ".join(street) + " #" + word if street else ""
     return ""
+
+
+def _unit_key(value: object, city: object) -> str:
+    """Where a business is: street, number and room. Wording, district and postcode vary between sources."""
+    street = _street_key(value)
+    if not street:
+        return _address_key(value, city)
+    room = re.search(r"\b(sala|loja|conjunto|conj|apto|apartamento|box|bloco|andar)\s+(\w+)", _normalize(value))
+    return street + (" " + room[1] + " " + room[2] if room else "")
 
 
 def _listing_identity(name: str, city: str, sources: list[dict], facts: list[dict], distrusted=()) -> dict | None:
@@ -198,8 +210,8 @@ def identity_match(candidate: dict, lead: dict, city: str) -> str:
 
     # The registry number settles it when both records carry one; otherwise compare what is published.
     numbers = [_registry_number(record) for record in (candidate, lead)]
-    if all(numbers) and numbers[0] == numbers[1]:
-        return "same"
+    if all(numbers):
+        return "same" if numbers[0] == numbers[1] else "different"
 
     candidate_name, lead_name = _normalize(candidate.get("name")), _normalize(lead.get("name"))
     if not candidate_name or not lead_name:
@@ -208,17 +220,18 @@ def identity_match(candidate: dict, lead: dict, city: str) -> str:
         overlap = _tokens(candidate_name) & _tokens(lead_name)
         if not overlap:
             return "different"
-        return "ambiguous"
 
     candidate_discovery = candidate.get("discovery") if isinstance(candidate.get("discovery"), dict) else {}
     lead_discovery = lead.get("discovery") if isinstance(lead.get("discovery"), dict) else {}
     candidate_place = str(candidate.get("place_id") or candidate_discovery.get("place_id") or "").strip()
     lead_place = str(lead_discovery.get("place_id") or lead.get("place_id") or "").strip()
     if candidate_place and lead_place:
-        return "same" if candidate_place == lead_place else "different"
+        if candidate_place != lead_place:
+            return "different"
+        return "same" if candidate_name == lead_name else "ambiguous"
 
-    candidate_addresses = {_address_key(value, city) for value in _values(candidate, "address")}
-    lead_addresses = {_address_key(value, city) for value in _values(lead, "address")}
+    candidate_addresses = {_unit_key(value, city) for value in _values(candidate, "address")}
+    lead_addresses = {_unit_key(value, city) for value in _values(lead, "address")}
     candidate_addresses.discard("")
     lead_addresses.discard("")
     if len(candidate_addresses) > 1 or len(lead_addresses) > 1:
@@ -226,6 +239,8 @@ def identity_match(candidate: dict, lead: dict, city: str) -> str:
     if candidate_addresses and lead_addresses:
         candidate_address, lead_address = next(iter(candidate_addresses)), next(iter(lead_addresses))
         if candidate_address == lead_address:
+            if candidate_name != lead_name:
+                return "ambiguous"
             candidate_phones = {_phone_key(value) for value in _values(candidate, "phone")} - {""}
             lead_phones = {_phone_key(value) for value in _values(lead, "phone")} - {""}
             if len(candidate_phones) > 1 or len(lead_phones) > 1:
@@ -248,8 +263,11 @@ def _registry_number(record: dict) -> str:
 
 def same_business(first: dict, second: dict, city: str) -> bool:
     """Merge search results that are one business under two spellings: a shared phone and a shared name word."""
-    if identity_match(first, second, city) == "same":
+    relation = identity_match(first, second, city)
+    if relation == "same":
         return True
+    if relation == "different":
+        return False
     phones = [{_phone_key(value) for value in _values(record, "phone")} - {""} for record in (first, second)]
     return bool(phones[0] & phones[1] and _tokens(first.get("name")) & _tokens(second.get("name")))
 
@@ -457,8 +475,15 @@ def site_assessment(candidate: dict, city: str) -> dict:
             if host and not _is_directory(host) and _domain_matches(name, url):
                 possible.append({"url": url, "kind": "domain_match", "confirmed": False})
     for source in _source_rows(candidate):
-        if source.get("source") == "web" and _first_party_source(name, source):
-            possible.append({"url": source.get("url"), "kind": "domain_match", "confirmed": False,
+        page_identity = source.get("page_identity_facts")
+        page_identity = page_identity if isinstance(page_identity, dict) else {}
+        # A different domain name can still host this business; keep a read identity match for review.
+        read_match = (source.get("access") == "read" and _name_supported(name, page_identity.get("name"))
+                      and _has_city(page_identity.get("city"), city)
+                      and bool(re.search(r"\d", str(page_identity.get("address") or ""))))
+        if (source_kind(str(source.get("url") or ""), str(source.get("title") or "")) == "web"
+                and (_first_party_source(name, source) or read_match)):
+            possible.append({"url": source.get("url"), "kind": "identity_match" if read_match else "domain_match", "confirmed": False,
                              "source": source.get("url")})
     details = candidate.get("details")
     if isinstance(details, list):
@@ -471,6 +496,11 @@ def site_assessment(candidate: dict, city: str) -> dict:
     # A link to a domain that does not exist (some platforms publish made-up addresses) is not a site.
     dead = set(candidate.get("dead_hosts") or ())
     possible = [item for item in possible if _host(item.get("url")) not in dead]
+    # The registry of .br domains answers by company number, whatever name the site uses.
+    owned = candidate.get("registrant_domains") if _registry_number(candidate) else None
+    if not possible and isinstance(owned, int) and owned > 0:
+        return {"status": "possible_site", "evidence": [],
+                "reason": f"O CNPJ é titular de {owned} domínio(s) .br; conferir se algum é o site do negócio."}
     if possible:
         unique = {}
         for item in possible:
@@ -481,7 +511,8 @@ def site_assessment(candidate: dict, city: str) -> dict:
         probed = candidate.get("domain_checks")
         probed = len([item for item in probed if isinstance(item, dict) and item.get("status") != "unavailable"]) if isinstance(probed, list) else 0
         return {"status": "no_site_found", "reason": "As verificações de site foram concluídas sem vínculo próprio identificado"
-                + (f"; {probed} endereços prováveis conferidos." if probed else "."), "evidence": []}
+                + (f"; {probed} endereços prováveis conferidos." if probed else ".")
+                + (" O CNPJ não é titular de nenhum domínio .br." if owned == 0 else ""), "evidence": []}
     return {"status": "unresolved", "reason": "As verificações de site estão ausentes, incompletas ou falharam.",
             "evidence": []}
 
@@ -503,7 +534,12 @@ def commercial_signals(candidate: dict, year: int | None = None) -> dict:
         score += 20; reasons.append(f"{followers} seguidores")
     if _facts(candidate, "phone"):
         score += 15; reasons.append("telefone público")
-    return {"score": score, "reasons": reasons}
+    details = candidate.get("details") if isinstance(candidate.get("details"), list) else []
+    rating = next((str(item.get("value")) for item in details if isinstance(item, dict) and item.get("kind") == "rating"), "")
+    reviews = re.search(r"em (\d+) avalia", rating)
+    if reviews and int(reviews[1]) >= 30:
+        score += 20; reasons.append("nota " + rating)
+    return {"score": min(score, 100), "reasons": reasons}
 
 
 def confidence_priority(candidate: dict, city: str) -> dict:

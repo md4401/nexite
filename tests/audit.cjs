@@ -11,7 +11,7 @@ const reports = path.join(root, 'reports');
 fs.mkdirSync(reports, {recursive:true});
 const dbFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'vitrine-browser-'));
 const server = spawn(process.env.VITRINE_PYTHON || 'python', [process.env.VITRINE_SERVER_SCRIPT || 'server.py','--port','0'], {
-  cwd:root, env:{...process.env, VITRINE_DB:path.join(dbFolder,'audit.sqlite3')}, windowsHide:true,
+  cwd:root, env:{...process.env, VITRINE_DB:path.join(dbFolder,'audit.sqlite3'), NEXITE_DATABASE_URL:'', DATABASE_URL:'', VITRINE_LIVE:'0', VITRINE_OPERATOR_PASSWORD:'', VITRINE_PUBLIC_BASE:'', GOOGLE_MAPS_API_KEY:''}, windowsHide:true,
 });
 const report = {mode:'isolated-test-database', checks:[], screenshots:[], errors:[], viewports:[]};
 let browser;

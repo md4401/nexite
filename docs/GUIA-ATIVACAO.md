@@ -1,10 +1,10 @@
 # Guia de ativação — tarefas do responsável
 
-Atualizado em 7 de outubro de 2026. A aplicação está publicada na Vercel com banco Neon conectado e pesquisa diária limitada ativada. As vendas reais continuam desativadas. Criar contas e preencher credenciais não conclui a homologação comercial.
+Guia revisado localmente em 8 de outubro de 2026. Vercel, Neon, domínio e pesquisa habilitada foram registrados nas validações anteriores, com vendas desativadas. Não houve nova verificação dessas contas nesta revisão. Criar contas e preencher credenciais não conclui a homologação comercial.
 
 ## 1. Aprovar o produto, o suporte e o orçamento
 
-Preencha as decisões abaixo; depois eu configuro a oferta, os textos e os limites no sistema. Os preços atuais do painel são provisórios.
+Complete e confirme as decisões abaixo; os campos já preenchidos são declarações do responsável preservadas neste guia, não comprovação de configuração nem oferta aprovada. Depois serão conciliados com a oferta, os textos e os limites do sistema. Os exemplos do código são R$ 497 e R$ 79 mensais; configurações salvas podem ter outros valores.
 
 ```text
    Nome da operação: Nexite
@@ -27,7 +27,7 @@ Para o piloto, sugiro uma oferta de criação de site institucional com conteúd
 
 GitHub privado, Vercel, Neon, senha de operador e agendador já estão configurados. O domínio `agendaiclinica.com` está registrado na Hostinger e apontado para a Vercel; `www.agendaiclinica.com` redireciona para o domínio raiz. A aplicação continua hospedada na Vercel, sem migração para a Hostinger. O endereço canônico configurado é https://agendaiclinica.com; o acesso HTTPS foi validado em computador e celular.
 
-A pesquisa está programada para até cinco negócios a cada 24 horas. O worker verifica a fila a cada hora pelo GitHub Actions e retoma pesquisas que ultrapassam uma execução. A chamada diária da Vercel serve como alternativa. Esses agendamentos dependem da disponibilidade e das quotas dos provedores.
+A pesquisa está programada para até cinco negócios a cada 24 horas. O worker verifica a fila a cada hora pelo GitHub Actions e retoma pesquisas que ultrapassam uma execução. O `vercel.json` prevê quatro chamadas alternativas da Vercel por dia, em UTC: 00h10, 06h10, 12h00 e 18h10. Isso não altera automaticamente o intervalo entre pesquisas. Esses agendamentos dependem da disponibilidade e das quotas dos provedores.
 
 A versão online usa Neon; o desenvolvimento local mantém seu SQLite original. A cópia anterior à migração foi preservada em `backups/`. Ainda falta escolher um destino externo de backup e confirmar a retenção de recuperação contratada no Neon.
 
@@ -95,7 +95,7 @@ Fonte: [política oficial do WhatsApp Business](https://whatsappbusiness.com/pol
 3. Comprove o percurso inteiro: cadastro, validação do telefone, conteúdo, prévia, aprovação, pagamento confirmado e site entregue.
 4. Confira no seu celular a qualidade do site e a clareza da oferta. Acompanhe pedidos de suporte, desistências e reembolsos que exijam sua decisão.
 5. Compare receita, taxas, hospedagem, aquisição e tempo de suporte. Eu acompanho erros, filas e recuperação e ajusto o sistema.
-6. Só aumente volume depois de estabilidade e resultado comercial observados. O plano prevê cinco vendas reais e 14 dias de observação como evidência inicial; isso é meta de validação, não promessa de conversão.
+6. Só aumente volume depois de estabilidade e resultado comercial observados. A meta sugerida é acompanhar cinco vendas reais e 14 dias de observação como evidência inicial; isso é meta de validação, não promessa de conversão.
 
 Durante a preparação, mantenha `VITRINE_LIVE=0` e a oferta sem aprovação. A pesquisa limitada pode continuar ativada; ela não habilita mensagens nem cobranças reais. A ativação depende da validação técnica, contas, oferta e autorização do piloto. Os testes com provedores devem ser organizados em ambiente controlado; não basta trocar a variável para experimentar.
 

@@ -164,6 +164,15 @@ class ResearchQualityTests(unittest.TestCase):
             (candidate(website_candidates=[SITE]), "possible_site"),
             (candidate(website_candidates=["https://booksy.com/pt-br/horizonte"]), "no_site_found"),
             (candidate(website_candidates=["https://directory.example/horizonte"]), "no_site_found"),
+            (candidate(sources=[source("https://estilo1945.example/") | {
+                "page_identity_facts": {"name": NAME, "city": "Osasco", "address": "Rua das Flores, 100"},
+            }]), "possible_site"),
+            (candidate(sources=[source("https://booksy.com/pt-br/horizonte") | {
+                "page_identity_facts": {"name": NAME, "city": "Osasco", "address": "Rua das Flores, 100"},
+            }]), "no_site_found"),
+            (candidate(sources=[source("https://estilo1945.example/") | {
+                "page_identity_facts": {"name": "Barbearia Estação", "city": "Osasco", "address": "Rua das Flores, 100"},
+            }]), "no_site_found"),
             (candidate(website_check_complete=False), "unresolved"),
             (candidate(site_checks=[]), "unresolved"),
         ]

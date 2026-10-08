@@ -42,6 +42,19 @@ class WorkflowTests(unittest.TestCase):
         self.act('fact',field='services',value='Corte',source='Fonte sem verificação',verified=False)
         self.assertTrue(server.blockers(self.read()))
 
+    def test_offer_values_require_cents_and_preserve_settings_on_rejection(self):
+        with server.connect() as db:
+            original = server.settings(db)
+        for field, value in [('price', '497.001'), ('monthly', '39.999'), ('price', 0), ('monthly', -1), ('price', 'NaN')]:
+            with self.subTest(field=field, value=value), server.connect() as db:
+                with self.assertRaises(ValueError):
+                    self.handler.mutate(db, '/api/settings', {field: value})
+                self.assertEqual(server.settings(db), original)
+        with server.connect() as db:
+            updated = self.handler.mutate(db, '/api/settings', {'price': '349.99', 'monthly': 0})
+            self.assertEqual(updated['price'], 349.99)
+            self.assertEqual(updated['monthly'], 0)
+
     def test_public_phone_does_not_allow_message(self):
         self.ready()
         self.act('edit',phone='11999990000',website_state='not_found',research_evidence='Pesquisa de teste registrada')

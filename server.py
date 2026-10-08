@@ -106,7 +106,8 @@ def blockers(lead):
         result.append('Confirmar o endereço')
     if not any(f['field'] == 'services' for f in facts):
         result.append('Confirmar ao menos um serviço')
-    if lead['website_state'] == 'unknown':
+    # The staged research already checked for a site; a second manual entry is only needed without it.
+    if lead['website_state'] == 'unknown' and not qualification.automatic_site_check(lead):
         result.append('Verificar a presença digital')
     if lead['website_state'] == 'exists':
         result.append('Site existente: fora do piloto de negócios sem site')
@@ -574,6 +575,8 @@ class Handler(BaseHTTPRequestHandler):
             return COMMERCE.retry(str(data.get('task_id', '')))
         if path == '/api/commerce/portal':
             return COMMERCE.portal(str(data.get('lead_id', '')))
+        if path == '/api/commerce/verify':
+            return COMMERCE.verify_manually(str(data.get('lead_id', '')), data.get('evidence'))
         if path == '/api/commerce/pause':
             with LOCK, connect() as db:
                 lead = get_lead(db, str(data.get('lead_id', '')))
@@ -615,10 +618,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Cidade e segmento são obrigatórios.')
                 cfg[field] = value
             for field in ('price', 'monthly'):
-                amount = float(data.get(field, cfg[field]))
-                if not 0 <= amount <= 100000:
-                    raise ValueError('Preço deve estar entre 0 e 100.000.')
-                cfg[field] = amount
+                cfg[field] = float(commerce.amount(data.get(field, cfg[field]), allow_zero=field == 'monthly'))
             cfg['auto_preview'] = bool(data.get('auto_preview', False))
             cfg['preview_days'] = int(data.get('preview_days', cfg['preview_days']))
             if not 1 <= cfg['preview_days'] <= 30:
@@ -718,14 +718,19 @@ class Handler(BaseHTTPRequestHandler):
         elif action == 'confirm-corroborated':
             groups = {}
             for group in qualification.evaluate(lead)['corroborated_suggestions']:
-                groups.setdefault(group['field'], []).append(qualification._key(group['field'], group['value']))
+                groups.setdefault(group['field'], []).append(qualification._match_key(group['field'], group['value']))
+            settled = {fact['field'] for fact in lead['facts'] if fact['verified']} & set(qualification.SINGLE_FIELDS)
             # Two competing values for a single-valued field stay for individual review.
             keys = {(field, key) for field, found in groups.items() for key in found
-                    if field not in qualification.SINGLE_FIELDS or len(found) == 1}
+                    if field not in qualification.SINGLE_FIELDS or (len(found) == 1 and field not in settled)}
+            # One wording per agreed value, the structured or official one first: the site shows it verbatim.
+            official = ('cadastro oficial (CNPJ)', 'dados estruturados do site')
             changed = 0
-            for fact in lead['facts']:
-                if (not fact['verified'] and (fact['field'], qualification._key(fact['field'], fact['value'])) in keys
+            for fact in sorted(lead['facts'], key=lambda item: item.get('confidence') not in official):
+                key = (fact['field'], qualification._match_key(fact['field'], fact['value']))
+                if (not fact['verified'] and key in keys
                         and (fact['field'] != 'name' or fact['value'].casefold() == lead['name'].casefold())):
+                    keys.discard(key)
                     fact.update(verified=True, confirmed_at=now())
                     rate_source(db, fact['source'], True)
                     changed += 1

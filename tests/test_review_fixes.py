@@ -1,0 +1,161 @@
+"""Behaviour fixed after using the panel end to end: readable data, one no-site rule, manual validation."""
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import discovery
+import qualification
+import research_quality
+import server
+import site_factory
+
+NAME = 'Augusto Barbeiro'
+PROFILE = 'https://booksy.com/pt-br/126910_augusto-barbeiro_barbearias_984720_osasco'
+STRUCTURED = {
+    '@type': 'HairSalon', 'name': NAME,
+    'address': {'@type': 'PostalAddress', 'streetAddress': 'Avenida Horácio Lafer, n.991, 06112-010, Osasco',
+                'addressLocality': 'Osasco', 'addressRegion': 'São Paulo', 'postalCode': '06112-010'},
+    'aggregateRating': {'ratingValue': 4.985, 'reviewCount': 487},
+    'openingHoursSpecification': [{'dayOfWeek': ['Tuesday', 'Wednesday', 'Thursday', 'Friday'], 'opens': '09:00', 'closes': '19:00'},
+                                  {'dayOfWeek': ['Saturday'], 'opens': '09:00', 'closes': '18:00'}],
+    'makesOffer': [{'@type': 'Offer', 'name': 'Corte', 'price': 60}, {'@type': 'Offer', 'name': 'Pezinho', 'price': 25}],
+}
+PAGE = ('<html><head><title>Augusto Barbeiro - Osasco</title><script type="application/ld+json">' + json.dumps(STRUCTURED) +
+        '</script></head><body>Augusto Barbeiro em Osasco. Veja também: Av. Prestes Maia, 739, Jardim D\'abril.</body></html>')
+
+
+class ReviewFixTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_db = server.DB_PATH
+        server.DB_PATH = Path(self.temp.name) / 'review.sqlite3'
+        server.init_db()
+        self.handler = object.__new__(server.Handler)
+        self.addCleanup(self.cleanup)
+
+    def cleanup(self):
+        server.DB_PATH = self.old_db
+        self.temp.cleanup()
+
+    def act(self, lead_id, action, **data):
+        with server.connect() as db:
+            return self.handler.mutate(db, f'/api/leads/{lead_id}/{action}', {'revision': server.get_lead(db, lead_id)['revision'], **data})
+
+    def test_booking_profile_gives_menu_rating_portuguese_hours_and_one_clean_address(self):
+        facts, _, details, reason = discovery.extract_public_page(PAGE, PROFILE, NAME, 'Osasco')
+        self.assertEqual(reason, '')
+        by_field = {}
+        for fact in facts:
+            by_field.setdefault(fact['field'], []).append(fact['value'])
+        # The neighbour's address in the running text is ignored because the page states its own.
+        self.assertEqual(by_field['address'], ['Avenida Horácio Lafer, 991, Osasco, São Paulo, 06112-010'])
+        self.assertEqual(by_field['hours'], ['Terça a sexta: 09:00–19:00', 'Sábado: 09:00–18:00'])
+        self.assertEqual(by_field['services'], ['Corte', 'Pezinho'])
+        kinds = {detail['kind']: detail['value'] for detail in details}
+        self.assertEqual(kinds['rating'], '5,0 em 487 avaliações')
+        self.assertIn('Corte: R$ 60', [detail['value'] for detail in details if detail['kind'] == 'price'])
+        signals = research_quality.commercial_signals({'sources': [], 'facts': [], 'details': details})
+        self.assertEqual(signals, {'score': 20, 'reasons': ['nota 5,0 em 487 avaliações']})
+
+    def test_address_and_weekday_helpers(self):
+        self.assertEqual(discovery.tidy_address('Av. General Pedro Pinho, Nº 832 - Pestana'), 'Av. General Pedro Pinho, 832 - Pestana')
+        self.assertEqual(discovery.tidy_address('Rua A, 10, Osasco, SP, 06000-000'), 'Rua A, 10, Osasco, SP, 06000-000')
+        self.assertEqual(discovery.days_label(['Monday', 'Wednesday']), 'Segunda e quarta')
+        self.assertEqual(discovery.days_label(['https://schema.org/Saturday', 'https://schema.org/Sunday', 'https://schema.org/Friday']), 'Sexta a domingo')
+        self.assertEqual(discovery.days_label(['Feriados']), 'Feriados')
+
+    def research_lead(self, verdict='no_site_found', days=5):
+        with server.connect() as db:
+            lead = server.new_lead(db, {'name': NAME, 'city': 'Osasco'})
+            lead['discovery'] = {'workflow_version': 2, 'site_verdict': {'status': verdict},
+                                 'site_expires_at': (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()}
+            lead['facts'] = [
+                {'id': 'a1', 'field': 'address', 'value': 'Av. Horácio Lafer, 991 no bairro Jardim das Flores', 'source': 'https://www.solutudo.com.br/x', 'verified': False, 'at': server.now()},
+                {'id': 'a2', 'field': 'address', 'value': 'Avenida Horácio Lafer, 991, Osasco, São Paulo, 06112-010', 'source': PROFILE, 'verified': False,
+                 'confidence': 'dados estruturados do site', 'at': server.now()},
+                {'id': 'p1', 'field': 'phone', 'value': '(11) 4384-8368', 'source': 'https://www.cylex.com.br/x', 'verified': False, 'at': server.now()},
+                {'id': 'p2', 'field': 'phone', 'value': '+55 11 4384-8368', 'source': 'https://www.solutudo.com.br/x', 'verified': False, 'at': server.now()},
+                {'id': 's1', 'field': 'services', 'value': 'Corte', 'source': PROFILE, 'verified': False, 'at': server.now()},
+            ]
+            server.store_lead(db, lead)
+        return lead['id']
+
+    def test_sources_agree_by_street_and_number_and_one_wording_is_confirmed(self):
+        lead_id = self.research_lead()
+        with server.connect() as db:
+            groups = qualification.evaluate(server.get_lead(db, lead_id))['corroborated_suggestions']
+        self.assertEqual(sorted(group['field'] for group in groups), ['address', 'phone'])
+        self.act(lead_id, 'confirm-corroborated')
+        with server.connect() as db:
+            confirmed = [fact['id'] for fact in server.get_lead(db, lead_id)['facts'] if fact['verified']]
+        # The structured wording wins for the address; one of the two phone spellings is enough.
+        self.assertEqual(confirmed, ['a2', 'p1'])
+
+    def test_current_automatic_check_replaces_the_manual_presence_step(self):
+        lead_id = self.research_lead()
+        for fact in ('a2', 's1'):
+            self.act(lead_id, 'confirm-fact', fact_id=fact)
+        self.act(lead_id, 'fact', field='name', value=NAME, source='Perfil conferido pelo operador', verified=True)
+        with server.connect() as db:
+            self.assertEqual(server.blockers(server.get_lead(db, lead_id)), [])
+        self.act(lead_id, 'preview')
+        for changes in ({'verdict': 'possible_site'}, {'days': -1}):
+            with self.subTest(changes=changes):
+                with server.connect() as db:
+                    db.execute('DELETE FROM leads')
+                other = self.research_lead(**changes)
+                with server.connect() as db:
+                    self.assertIn('Verificar a presença digital', server.blockers(server.get_lead(db, other)))
+
+    def test_operator_can_validate_a_form_request_without_the_whatsapp_channel(self):
+        path = server.COMMERCE.intake({'name': 'Barbearia do Formulário', 'person': 'Cliente Teste', 'phone': '11 98888-7777',
+                                       'address': 'Rua de Teste, 100', 'services': 'Corte\nBarba', 'consent': True, 'no_site': True})['path']
+        with server.connect() as db:
+            lead = next(json.loads(row['data']) for row in db.execute('SELECT data FROM leads'))
+        with self.assertRaisesRegex(ValueError, 'como e quando'):
+            server.COMMERCE.verify_manually(lead['id'], 'ok')
+        self.handler.commercial_action('/api/commerce/verify', {'lead_id': lead['id'], 'evidence': 'Ligação em 08/10 às 14h; confirmou os dados'})
+        with server.connect() as db:
+            lead = server.get_lead(db, lead['id'])
+            portal, _ = server.COMMERCE.customer(db, path.removeprefix('/cliente/'))
+        self.assertTrue(portal['verified_at'] and lead['consent']['allowed'])
+        self.assertEqual(lead['consent']['source'], 'operator_manual')
+        self.assertTrue(all(fact['verified'] for fact in lead['facts']))
+        with self.assertRaisesRegex(ValueError, 'já foi validado'):
+            server.COMMERCE.verify_manually(lead['id'], 'Ligação em 08/10 às 14h; confirmou os dados')
+
+    def test_site_lists_a_service_once(self):
+        facts = [{'field': field, 'value': value, 'verified': True} for field, value in
+                 (('name', NAME), ('address', 'Rua A, 10'), ('services', 'Corte'), ('services', 'corte '), ('services', 'Barba'))]
+        page = site_factory.render_site({'name': NAME, 'facts': facts})
+        self.assertEqual(page.count('<article class="service">'), 2)
+        self.assertLess(page.index('<h3>Corte</h3>'), page.index('<h3>Barba</h3>'))
+
+    def test_same_place_under_different_wordings_is_one_unit(self):
+        first = {'name': NAME, 'city': 'Osasco', 'facts': [
+            {'field': 'address', 'value': 'Av. Horácio Lafer, 991 no bairro Jardim das Flores em Osasco - SP'},
+            {'field': 'address', 'value': 'Av. Horácio Lafer, 991 - Jardim das Flores'}]}
+        second = {'name': NAME, 'city': 'Osasco', 'facts': [{'field': 'address', 'value': 'Avenida Horácio Lafer, 991, Osasco, São Paulo, 06112-010'}]}
+        self.assertEqual(research_quality.identity_match(first, second, 'Osasco'), 'same')
+        second['facts'][0]['value'] = 'Avenida Horácio Lafer, 995, Osasco'
+        self.assertEqual(research_quality.identity_match(first, second, 'Osasco'), 'different')
+
+    def test_unlisted_guides_are_not_mistaken_for_the_business_site(self):
+        for url in ('https://guiapinzon.com.br/sp/jorge-wilson-barbearia-669208', 'https://www.encontraosasco.com.br/jorge-wilson',
+                    'https://portal.example/sp/osasco/jorge-wilson-barbearia-21964717'):
+            with self.subTest(url=url):
+                self.assertEqual(research_quality.source_kind(url, 'Jorge Wilson Barbearia em Centro, Osasco'), 'directory')
+        self.assertEqual(research_quality.source_kind('https://jorgewilsonbarbearia.com.br/contato-2024', 'Jorge Wilson Barbearia'), 'web')
+        self.assertEqual(research_quality.source_kind('https://estilo1945.example/', 'Jorge Wilson Barbearia'), 'web')
+
+    def test_branch_is_checked_under_the_head_office_number_too(self):
+        self.assertEqual(discovery.head_office('05506560000217'), '05506560000136')
+        self.assertEqual(discovery.head_office('05506560000136'), '05506560000136')
+
+
+if __name__ == '__main__':
+    unittest.main()

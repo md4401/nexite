@@ -32,13 +32,16 @@ class SourceTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_booking_listing_yields_named_unresearched_profiles(self):
-        pages = iter([(LISTING, ''), ('<html>fim</html>', '')])
+        guide = ''.join(f'<a href="/empresas/sp/osasco/barbearias/{slug}">x</a>' for slug in ('barbearia-dom-camilio-21', 'barbearia-os-men-22'))
+        pages = {'https://booksy.com/pt-br/s/barbearias/984720_osasco': LISTING, 'https://www.solutudo.com.br/empresas/sp/osasco/barbearias': guide}
         known = {'https://booksy.com/pt-br/2_garage-barbearia_barbearias_984720_osasco'}
-        with patch('discovery.robots_allows', return_value=True), patch('discovery.fetch_public', side_effect=lambda url, *a: next(pages)):
+        with patch('discovery.robots_allows', return_value=True), \
+             patch('discovery.fetch_public', side_effect=lambda url, *a: (pages.get(url, '<html>fim</html>'), url)):
             seeds = discovery.listing_seeds('Osasco - SP', 'Barbearias', known, 5)
-        # The known profile and the one whose name is only the trade word are skipped.
+        # Skipped: the known profile, the name that is only the trade word, and the guide entry already seen on the booking platform.
         self.assertEqual([(seed['name'], seed['sources'][0]['url']) for seed in seeds],
-                         [('Barbearia Dom Camilio', 'https://booksy.com/pt-br/1_barbearia-dom-camilio_barbearias_984720_osasco')])
+                         [('Barbearia Dom Camilio', 'https://booksy.com/pt-br/1_barbearia-dom-camilio_barbearias_984720_osasco'),
+                          ('Barbearia Os Men', 'https://www.solutudo.com.br/empresas/sp/osasco/barbearias/barbearia-os-men-22')])
         self.assertEqual(discovery.listing_seeds('Barueri', 'Barbearias', set(), 5), [])
         self.assertEqual(discovery.listing_seeds('Osasco', 'petshop', set(), 5), [])
         self.assertEqual(discovery.listing_seeds('Osasco', 'Barbearias', set(), 0), [])
@@ -63,13 +66,25 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(enrichers.llm_facts('texto', 'Barbearia', 'Osasco'), [])
             self.assertIsNone(enrichers.instagram_profile('farolteste'))
 
+    def test_optional_provider_failures_keep_original_search_failure_and_ignore_bad_profiles(self):
+        from ddgs.exceptions import DDGSException
+        with patch.dict(os.environ, {'BRAVE_SEARCH_API_KEY': 'test-key'}), patch('ddgs.DDGS') as free, \
+             patch('enrichers._json', side_effect=OSError('optional provider unavailable')):
+            free.return_value.text.side_effect = DDGSException('RatelimitException')
+            with self.assertRaises(DDGSException):
+                discovery.search('barbearia osasco')
+        with patch.dict(os.environ, {'INSTAGRAM_ACCESS_TOKEN': 'test-token', 'INSTAGRAM_USER_ID': '123456'}):
+            for payload in ([], {'business_discovery': {'followers_count': 'invalid'}}, {'business_discovery': {'media_count': -1}}):
+                with self.subTest(payload=payload), patch('enrichers._json', return_value=payload):
+                    self.assertIsNone(enrichers.instagram_profile('farolteste'))
+
     def test_model_extraction_keeps_only_text_that_is_on_the_page(self):
         page = 'Barbearia Farol. Atendemos na Travessa Um, 50 - Centro. Ligue (11) 3333-4444. Corte social e barba.'
         reply = {'address': 'Travessa Um, 50 - Centro', 'phone': '(11) 99999-0000', 'hours': None, 'services': ['Corte social', 'Massagem']}
         with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}), \
              patch('enrichers._json', return_value={'content': [{'type': 'text', 'text': 'Segue: ' + json.dumps(reply)}]}) as call:
             self.assertEqual(enrichers.llm_facts(page, 'Barbearia Farol', 'Osasco'), [('address', 'Travessa Um, 50 - Centro'), ('services', 'Corte social')])
-        self.assertEqual(call.call_args.args[1]['model'], 'claude-haiku-5-5')
+        self.assertEqual(call.call_args.args[1]['model'], 'claude-haiku-4-5')
         with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}), patch('enrichers._json', side_effect=OSError('down')):
             self.assertEqual(enrichers.llm_facts(page, 'Barbearia Farol', 'Osasco'), [])
 

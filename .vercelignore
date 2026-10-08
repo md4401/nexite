@@ -13,6 +13,7 @@ __pycache__
 *.sqlite3-*
 .neon
 .codex/
+.claude/
 .agents/
 skills-lock.json
 docs/

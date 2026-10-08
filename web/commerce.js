@@ -119,6 +119,7 @@
         <label>Composição visual<select name="layout">${layoutOptions(layout)}</select></label>
         <button class="button" type="submit">Salvar composição</button><p class="form-error" role="alert"></p>
       </form>
+      ${lead.intake&&!lead.contact_allowed?`<label>Pedido recebido pelo formulário: como o responsável confirmou os dados e a autorização?<textarea id="commerce-verify-evidence" minlength="12" placeholder="Ex.: ligação em 08/10 às 14h; confirmou nome, endereço e autorizou o contato"></textarea></label><button class="button" type="button" data-commerce="verify" data-lead-id="${safeText(id)}">Validar pedido manualmente</button>`:''}
       ${lead.human_handoff?'<label>Conclusão do atendimento humano<textarea id="commerce-handoff-evidence" minlength="8" placeholder="Registre a resolução antes de retomar a automação"></textarea></label>':''}<div class="commerce-detail-actions"><button class="button" type="button" data-commerce="pause-lead" data-lead-id="${safeText(id)}" data-paused="${(lead.automation_paused||lead.human_handoff)?'false':'true'}">${(lead.automation_paused||lead.human_handoff)?'Retomar automação deste comércio':'Pausar automação deste comércio'}</button>
         <button class="button primary" type="button" data-commerce="queue" data-lead-id="${safeText(id)}">Colocar na fila</button>
         <button class="button" type="button" data-commerce="portal" data-lead-id="${safeText(id)}">Abrir portal do cliente</button>
@@ -138,6 +139,9 @@
       } else if (action === 'pause-lead') {
         await api('/api/commerce/pause',{lead_id:leadId, paused:button.dataset.paused==='true',evidence:$('#commerce-handoff-evidence')?.value||''});
         await refresh(); if($('#modal').open) detail(leadId); notify('Automação individual atualizada.');
+      } else if (action === 'verify') {
+        await api('/api/commerce/verify',{lead_id:leadId, evidence:$('#commerce-verify-evidence')?.value||''});
+        await refresh(); if($('#modal').open) detail(leadId); notify('Pedido validado. Os dados declarados foram confirmados.');
       } else if (action === 'toggle-automation') {
         await api('/api/automation/settings', {enabled:button.dataset.enabled === 'true'});
         await refresh();

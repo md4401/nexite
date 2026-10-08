@@ -1,4 +1,6 @@
 import os
+import json
+from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
@@ -6,6 +8,14 @@ from api.index import configuration_issues, handler
 
 
 class ServerlessTests(unittest.TestCase):
+    def test_static_output_is_limited_to_public(self):
+        root = Path(__file__).resolve().parents[1]
+        config = json.loads((root / 'vercel.json').read_text(encoding='utf-8'))
+        self.assertEqual(config['outputDirectory'], 'public')
+        self.assertTrue((root / 'public' / 'robots.txt').is_file())
+        self.assertFalse(any(path.suffix in ('.py', '.sql', '.md') or path.name.startswith('.env')
+                             for path in (root / 'public').rglob('*') if path.is_file()))
+
     def setUp(self):
         self.request = handler.__new__(handler)
         self.request.reply = Mock()

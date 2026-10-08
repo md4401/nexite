@@ -1,0 +1,31 @@
+name: Database backup
+
+# Weekly JSON export of every table, kept as a private workflow artifact for 30 days.
+on:
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NEXITE_DATABASE_URL: ${{ secrets.NEXITE_DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python tools/backup.py --out backup
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexite-backup-${{ github.run_id }}
+          path: backup
+          retention-days: 30
+          if-no-files-found: error

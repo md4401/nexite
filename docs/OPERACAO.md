@@ -1,10 +1,12 @@
 # Operação da Nexite
 
-## Instalação online atual
+Revisão local em 8 de outubro de 2026. A infraestrutura e os estados comerciais abaixo foram registrados nas validações anteriores; não foram reconsultados em produção nesta revisão. Execute os comandos a partir da raiz do projeto.
+
+## Instalação online registrada
 
 A produção usa Vercel e Postgres no Neon. O domínio `agendaiclinica.com` está registrado na Hostinger, com DNS apontado à Vercel; `www.agendaiclinica.com` está configurado para redirecionar ao domínio raiz. A hospedagem continua na Vercel, sem migração para a Hostinger. O endereço canônico é `https://agendaiclinica.com`; o acesso HTTPS foi validado em computador e celular. Veja `NUVEM.md` para o estado e `GUIA-ATIVACAO.md` para as pendências de venda. O painel online exige o usuário definido em `VITRINE_OPERATOR_USERNAME` e a senha privada configurada na hospedagem. A cópia local dessa configuração está em `.env.vercel`, ignorado pelo Git; não distribua esse arquivo.
 
-A pesquisa online está habilitada com limite de cinco negócios a cada 24 horas. O workflow `.github/workflows/nexite-worker.yml` chama o worker a cada hora e também permite execução manual. O segredo `NEXITE_CRON_SECRET` do GitHub corresponde ao `CRON_SECRET` da Vercel; após uma rotação, atualize ambos. A chamada diária da Vercel é uma alternativa. Pesquisas longas salvam o progresso e continuam na próxima execução. As vendas reais permanecem desativadas.
+A pesquisa online está habilitada com limite de cinco negócios a cada 24 horas. O workflow `.github/workflows/nexite-worker.yml` chama o worker a cada hora e também permite execução manual. O segredo `NEXITE_CRON_SECRET` do GitHub corresponde ao `CRON_SECRET` da Vercel; após uma rotação, atualize ambos. O `vercel.json` prevê quatro chamadas alternativas por dia: 00h10, 06h10, 12h00 e 18h10 UTC. O vencimento configurado controla quando um novo lote começa. Pesquisas longas salvam o progresso e continuam na próxima execução. As vendas reais permanecem desativadas.
 
 Os comandos de backup abaixo atendem somente ao SQLite local. Não fazem backup do Neon. A migração preservou o SQLite original e uma cópia anterior à mudança; o banco online passa a receber os novos dados independentemente. A retenção de recuperação do Neon e um destino de backup externo ainda precisam ser definidos.
 
@@ -28,7 +30,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Abra `http://127.0.0.1:8788`. O modo local aceita o painel sem senha porque o servidor escuta apenas em loopback. Não encaminhe essa porta diretamente à internet.
+Abra `http://127.0.0.1:8788`. O modo local dispensa senha somente quando `VITRINE_OPERATOR_PASSWORD` não está configurada e o servidor escuta em loopback. Se houver senha no ambiente ou `.env`, o painel local também a exige. Não encaminhe essa porta diretamente à internet.
 
 ## Segredos e requisitos para acesso remoto
 
@@ -64,7 +66,7 @@ No `.env`, `VITRINE_WHATSAPP_NUMBER` é o número público que recebe a mensagem
 
 O passo a passo das decisões e contas do responsável está em `GUIA-ATIVACAO.md`. Preserve o `.env` existente para manter a chave do Maps já configurada.
 
-A pesquisa programada começa desativada. Em **Configurações**, habilite a automação global e depois a opção de pesquisar novos negócios automaticamente. O intervalo pode ser de 6 a 168 horas (24 horas por padrão), com limite de 1 a 20 negócios por pesquisa (5 por padrão). A cidade e o segmento usados são os configurados no painel. Uma pesquisa nova não começa enquanto outra estiver na fila ou em execução.
+Em instalações novas, a pesquisa programada começa desativada; configurações já salvas são preservadas. Em **Configurações**, habilite a automação global e depois a opção de pesquisar novos negócios automaticamente. O intervalo pode ser de 6 a 168 horas (24 horas por padrão), com limite de 1 a 20 negócios por pesquisa (5 por padrão). A cidade e o segmento usados são os configurados no painel. Uma pesquisa nova não começa enquanto outra estiver na fila ou em execução.
 
 Com o servidor e a rotina de operações ativos, o sistema tenta criar uma cópia diária do SQLite em `data/backups/` (ao lado do banco configurado), sem substituir a cópia do mesmo dia. Essa cópia fica na mesma máquina; ela não substitui backups externos, controle de acesso ou teste de restauração, que continuam sob responsabilidade do operador.
 

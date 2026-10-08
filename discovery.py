@@ -39,7 +39,11 @@ LIVE_MAPS = {}  # Google Places content is transient and never copied into SQLit
 DISCOVERY_LEASE_SECONDS = 240
 LEASE_CHECK_SECONDS = 5
 # ponytail: one pilot city; add a row per city when the pilot expands.
-BOOKING_LISTINGS = {('osasco', 'barbearias'): 'https://booksy.com/pt-br/s/barbearias/984720_osasco'}
+LISTINGS = {('osasco', 'barbearias'): (
+    # listing URL, its page parameter, pattern of the links to each business, what the entry is
+    ('https://booksy.com/pt-br/s/barbearias/984720_osasco', 'businessesPage', r'/pt-br/\d+_[a-z0-9-]+_[a-z0-9-]+_\d+_[a-z0-9-]+', 'Perfil de agendamento'),
+    ('https://www.solutudo.com.br/empresas/sp/osasco/barbearias', 'pagina', r'/empresas/sp/osasco/barbearias/[a-z0-9-]+-\d+', 'Cadastro em guia local'),
+)}
 
 
 def cloud_mode():
@@ -384,24 +388,27 @@ def maps_details(place_id):
 
 def listing_seeds(city, segment, known, limit):
     """Businesses listed on a booking platform for the city: active, reachable and usually without a site of their own."""
-    base = BOOKING_LISTINGS.get((research_quality._city_key(city), registry.segment_key(segment)))
-    found = []
-    for page in range(1, 4) if base and limit > 0 else ():
-        url = base + (f'?businessesPage={page}' if page > 1 else '')
-        if not robots_allows(url):
-            break
-        links = list(dict.fromkeys(re.findall(r'/pt-br/\d+_[a-z0-9-]+_[a-z0-9-]+_\d+_[a-z0-9-]+', fetch_public(url)[0])))
-        if not links:
-            break
-        for path in links:
-            link = clean_url('https://booksy.com' + path)
-            name = path.rsplit('/', 1)[-1].split('_')[1].replace('-', ' ').title()
-            if link in known or not name_tokens(name) or any(seed['_seed_key'] == link for seed in found):
-                continue
-            found.append({'name': name, '_seed_key': link, 'sources': [{'title': name, 'url': link, 'source': 'web', 'access': 'indexed',
-                          'snippet': f'Perfil de agendamento em {city}.', 'at': timestamp()}]})
-            if len(found) >= limit:
-                return found
+    found, names = [], set()
+    for base, parameter, pattern, kind in LISTINGS.get((research_quality._city_key(city), registry.segment_key(segment)), ()) if limit > 0 else ():
+        for page in range(1, 4):
+            url = base + (f'?{parameter}={page}' if page > 1 else '')
+            if not robots_allows(url):
+                break
+            links = list(dict.fromkeys(re.findall(pattern, fetch_public(url)[0])))
+            if not links:
+                break
+            for path in links:
+                link = clean_url(urljoin(base, path))
+                slug = path.rsplit('/', 1)[-1]
+                name = (slug.split('_')[1] if '_' in slug else re.sub(r'-\d+$', '', slug)).replace('-', ' ').title()
+                # The same business is often on both listings; the first one (kept by the business) wins.
+                if link in known or not name_tokens(name) or normalize(name) in names:
+                    continue
+                names.add(normalize(name))
+                found.append({'name': name, '_seed_key': link, 'sources': [{'title': name, 'url': link, 'source': 'web', 'access': 'indexed',
+                              'snippet': f'{kind} em {city}.', 'at': timestamp()}]})
+                if len(found) >= limit:
+                    return found
     return found
 
 
@@ -432,6 +439,38 @@ def domain_labels(name):
     return [label for label in dict.fromkeys(options) if tokens and 6 <= len(label) <= 40][:4]
 
 
+def no_such_host(exc):
+    """True only when the name does not exist; a temporary DNS failure proves nothing."""
+    return isinstance(exc, socket.gaierror) and exc.errno in (socket.EAI_NONAME, getattr(socket, 'EAI_NODATA', socket.EAI_NONAME))
+
+
+def head_office(number):
+    """Company number of the head office (branch 0001) for any establishment of the same company."""
+    def check(digits, weights):
+        rest = sum(int(digit) * weight for digit, weight in zip(digits, weights)) % 11
+        return '0' if rest < 2 else str(11 - rest)
+    base = number[:8] + '0001'
+    first = check(base, (5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2))
+    return base + first + check(base + first, (6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2))
+
+
+def rdap_domain_count(number):
+    """How many .br domains a company holds, straight from the registry (0 when it never registered one).
+
+    A domain is usually registered by the head office, so a branch is checked under both numbers.
+    """
+    number, total = re.sub(r'\D', '', number), 0
+    for entity in dict.fromkeys((number, head_office(number))):
+        req = request.Request('https://rdap.registro.br/entity/' + entity, headers={'User-Agent': USER_AGENT, 'Accept': 'application/rdap+json'})
+        try:
+            with request.urlopen(req, timeout=8) as response:
+                total += int(json.loads(response.read(200000)).get('nicbr_domainCount') or 0)
+        except error.HTTPError as exc:
+            if exc.code != 404:
+                raise
+    return total
+
+
 def rdap_lookup(host):
     """Registration of a .br domain: None when free, otherwise the registrant's company number (may be empty)."""
     req = request.Request('https://rdap.registro.br/domain/' + host, headers={'User-Agent': USER_AGENT, 'Accept': 'application/rdap+json'})
@@ -444,6 +483,38 @@ def rdap_lookup(host):
         raise
     return re.sub(r'\D', '', next((public.get('identifier', '') for entity in data.get('entities', []) if 'registrant' in entity.get('roles', [])
                                    for public in entity.get('publicIds', []) if public.get('type') == 'cnpj'), ''))
+
+
+def tidy_address(text):
+    """One readable form: no repeated parts, plain house number, postcode last."""
+    text = re.sub(r'\bn(?:[º°o.]|[uú]mero)?\s*(?=\d)', '', str(text), flags=re.I)
+    parts, seen, postcode = [], set(), ''
+    for part in (piece.strip(' .') for piece in text.split(',')):
+        key = normalize(part)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        if re.fullmatch(r'\d{5}-?\d{3}', part):
+            postcode = part
+        else:
+            parts.append(part)
+    return ', '.join(parts + ([postcode] if postcode else []))
+
+
+WEEK = ('monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday')
+WEEK_PT = ('Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo')
+
+
+def days_label(days):
+    """Structured weekdays in Portuguese, a run of three or more as a range."""
+    names = [str(day).rsplit('/', 1)[-1] for day in days]
+    found = sorted({WEEK.index(name.casefold()) for name in names if name.casefold() in WEEK})
+    if not found:
+        return ' / '.join(names)
+    if len(found) >= 3 and found[-1] - found[0] == len(found) - 1:
+        return f'{WEEK_PT[found[0]]} a {WEEK_PT[found[-1]].lower()}'
+    labels = [WEEK_PT[index] if position == 0 else WEEK_PT[index].lower() for position, index in enumerate(found)]
+    return ', '.join(labels[:-1]) + (' e ' if len(labels) > 1 else '') + labels[-1]
 
 
 def suggested_facts(name, sources, city, city_checked=False):
@@ -465,7 +536,7 @@ def suggested_facts(name, sources, city, city_checked=False):
             add('phone', phone, source['url'], 'trecho indexado')
         match = re.search(r'\b(?:Rua|R\.|Avenida|Av\.?|Alameda|Travessa)\s+[^.;|\n]{3,110}?[,\s]+\d{1,5}\b[^.;|\n]{0,45}', text, re.I)
         if match:
-            add('address', match[0], source['url'], 'trecho indexado')
+            add('address', tidy_address(match[0]), source['url'], 'trecho indexado')
         for term in SERVICES:
             if re.search(r'\b' + re.escape(term) + r'\b', text, re.I):
                 add('services', term.capitalize(), source['url'], 'trecho indexado')
@@ -493,7 +564,7 @@ def extract_page_facts(text, url, name, city):
                 if locality and normalize(city) not in normalize(locality):
                     continue
                 street = str(address.get('streetAddress', ''))
-                address = ', '.join(str(address.get(k,'')) for k in ('streetAddress','addressLocality','addressRegion','postalCode') if address.get(k)) if street else ''
+                address = tidy_address(', '.join(str(address.get(k,'')) for k in ('streetAddress','addressLocality','addressRegion','postalCode') if address.get(k))) if street else ''
             for field, value in [('address',address), ('phone',node.get('telephone')), ('hours',node.get('openingHours'))]:
                 if isinstance(value, list):
                     value = ' · '.join(str(v) for v in value)
@@ -543,7 +614,9 @@ def extract_public_page(text, url, name, city, trusted=False):
     if source_type(url) in ('instagram','facebook') and len(visible)<1500 and re.search(r'log in|entrar no|iniciar sess[ãa]o', visible, re.I):
         return [], [], [], 'Perfil exige login; mantidas apenas as referências indexadas.'
     facts, profiles = extract_page_facts(text,url,name,city)
-    facts.extend(suggested_facts(name,[{'url':url,'source':source_type(url),'snippet':description+'\n'+visible}],city,city_checked=True)[1:])
+    structured_address = any(fact['field'] == 'address' for fact in facts)
+    facts.extend(fact for fact in suggested_facts(name,[{'url':url,'source':source_type(url),'snippet':description+'\n'+visible}],city,city_checked=True)[1:]
+                 if not (structured_address and fact['field'] == 'address'))
     details, links = [], []
     def add(kind, value, target=url):
         if value and len(details)<40:
@@ -596,8 +669,21 @@ def extract_public_page(text, url, name, city, trusted=False):
         for item in node.get('openingHoursSpecification',[]) if isinstance(node.get('openingHoursSpecification'),list) else [node.get('openingHoursSpecification',{})]:
             if isinstance(item,dict) and item.get('opens') and item.get('closes'):
                 days=item.get('dayOfWeek',[]);days=days if isinstance(days,list) else [days]
-                label=' / '.join(str(d).rsplit('/',1)[-1] for d in days)
+                label=days_label(days)
                 facts.append({'field':'hours','value':f"{label}: {item['opens']}–{item['closes']}",'source':url,'verified':False,'confidence':'horário estruturado; conferir'})
+        rating=node.get('aggregateRating')
+        if isinstance(rating,dict):
+            try:
+                details.insert(0,{'kind':'rating','value':f"{float(rating['ratingValue']):.1f} em {int(rating['reviewCount'])} avaliações".replace('.',',',1),
+                                  'url':url,'source':url,'at':timestamp(),'verified':False})
+            except (KeyError, TypeError, ValueError):
+                pass
+        offers=node.get('makesOffer',[])
+        for offer in offers[:12] if isinstance(offers,list) else []:
+            if isinstance(offer,dict) and isinstance(offer.get('name'),str) and offer['name'].strip():
+                facts.append({'field':'services','value':offer['name'].strip()[:160],'source':url,'verified':False,'confidence':'cardápio do perfil; conferir'})
+                if offer.get('price') is not None:
+                    add('price',f"{offer['name'].strip()[:120]}: R$ {offer['price']}")
         catalog=node.get('hasOfferCatalog',{})
         if isinstance(catalog,dict):
             items=catalog.get('itemListElement',[])
@@ -743,7 +829,7 @@ def enrich_public(candidate, city, page_limit, stop, checkpoint=None):
             for reference in candidate['sources']:
                 if reference['url'] == url: reference['read_status'] = 'unavailable'
             candidate['page_notes'].append({'url':url,'reason':'Não foi possível ler esta página ('+type(exc).__name__+').'})
-            if isinstance(exc, socket.gaierror):
+            if no_such_host(exc):
                 candidate.setdefault('dead_hosts', []).append(domain(url))
             visited.add(url)
             candidate['_visited_pages']=list(visited)
@@ -784,6 +870,9 @@ def website_filter(candidate, known_site=False):
             verdict = {'status': 'with_site', 'reason': 'Site próprio registrado pelo operador.'}
         if not known_site and (candidate.get('_ambiguous_match') or candidate.get('identity', {}).get('status') != 'supported'):
             return {'eligible': False, 'status': 'unresolved', 'reason': 'Identidade ou unidade ainda precisa de conferência.'}
+        if not known_site and verdict['status'] == 'no_site_found' and candidate.get('registry') and not candidate.get('sources'):
+            return {'eligible': False, 'status': 'unresolved',
+                    'reason': 'O cadastro oficial está ativo, mas não há nenhuma referência pública atual; conferir se o negócio está em funcionamento.'}
         return {'eligible': verdict['status'] == 'no_site_found', 'status': verdict['status'], 'reason': verdict['reason']}
     if known_site or candidate.get('website_candidates') or candidate.get('website_assessment')=='possible_site':
         return {'eligible':False,'status':'with_site','reason':'Site próprio encontrado ou possível site identificado.'}
@@ -1277,6 +1366,12 @@ class DiscoveryService:
                         self._v2_query(candidate, job, stop, purpose, scope + suffix)
                         if stop.is_set(): return False
                         fields = {f['field'] for f in candidate['facts']}
+                unread = [s['url'] for s in candidate['sources'] if s['source'] != 'maps' and s.get('access') != 'read' and not s.get('read_status')]
+                if unread:
+                    candidate.update(_page_queue=[(url, False) for url in unread], _page_queue_initialized=True)
+                    enrich_public(candidate, job['city'], job.get('page_limit', 6), stop,
+                                  checkpoint=lambda: self.progress(job, stop, active_candidate=candidate))
+                    if stop.is_set(): return False
             candidate['stage'] = 'done'
             if not self.progress(job, stop, active_candidate=candidate): return False
         candidate['identity'] = research_quality.identity_assessment(candidate, job['city'])
@@ -1347,6 +1442,11 @@ class DiscoveryService:
         checks = candidate.setdefault('domain_checks', [])
         done = {check['domain'] for check in checks}
         number = research_quality._registry_number(candidate)
+        if number and 'registrant_domains' not in candidate:
+            try:
+                candidate['registrant_domains'] = rdap_domain_count(number)
+            except Exception:
+                candidate['registrant_domains'] = None  # unknown; the name-based checks below still run
         for host in (label + suffix for label in domain_labels(candidate['name']) for suffix in ('.com.br', '.com')):
             if host in done or len(checks) >= 8 or stop.is_set():
                 continue
@@ -1356,8 +1456,9 @@ class DiscoveryService:
                 if owner is not None:
                     try:
                         text, final = fetch_public(url) if robots_allows(url) else ('', url)
-                    except (OSError, ValueError):
-                        status = 'registered' if host.endswith('.br') else 'free'
+                    except (OSError, ValueError) as exc:
+                        # Failure to read a .com page is not evidence that its domain is free; a name that does not exist is.
+                        status = 'registered' if host.endswith('.br') else 'free' if no_such_host(exc) else 'unavailable'
                     else:
                         # Registered or foreign TLD: it only counts if the page itself is about this business.
                         matches = bool(text) and not extract_public_page(text, final, candidate['name'], city)[3]

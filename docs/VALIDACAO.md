@@ -1,5 +1,15 @@
 # Validação da implementação
 
+## Revisão dos arquivos — 8 de outubro de 2026
+
+- **178 testes de backend passaram.** Incluem regressões para preços com precisão de centavos, identificação de unidades diferentes, falhas de provedores opcionais, saída estática restrita a `public/` e preservação de possíveis sites diante de timeout/DNS ou domínio com outro nome. Saída: `test-output/project-review-backend.txt`.
+- **52 verificações de navegador passaram:** 31 do painel, 14 da pesquisa e 7 do fluxo comercial, sem erros de página ou console. Relatórios: [painel](../reports/audit-report.json), [pesquisa](../reports/discovery-audit.json) e [comércio](../reports/commerce-audit.json). Resoluções: **1440×1000 e 390×844**, sem transbordamento horizontal nos cenários verificados.
+- Sintaxe dos arquivos Python e JavaScript conferida; JSON, TOML e SVG analisados; dependências Python sem conflitos; dependências do lockfile e links locais da documentação conferidos. Os 135 registros dos extratos foram comparados com seus metadados. Workflows e esquema SQL revisados estaticamente; o esquema não foi aplicado novamente a um banco remoto.
+- README e guias atualizados para distinguir a configuração atual do código dos registros históricos de produção. Corrigidas informações sobre fontes, limites, cron, preços, chave do Maps e recursos planejados. O workflow do cadastro passa a considerar mudanças de metadados, e a configuração Vercel declara explicitamente `public/` como saída estática.
+- Auditorias executadas localmente com banco temporário, fontes de pesquisa e provedores comerciais simulados. Esta revisão **não valida disponibilidade real das APIs, credenciais, mensagens, pagamentos, cron remoto ou publicação atual**. Não houve deploy, envio de mensagens, cobrança ou alteração de dados de produção. O kit visual de cores/fotos continua pendente de implementação.
+
+## Registro histórico — 6 de outubro de 2026
+
 Verificação executada em 6 de outubro de 2026, em ambiente local.
 
 - **98 testes de backend passaram.** Pesquisa, qualificação, templates, fila, consentimento, portal, correções, snapshots de oferta, pagamento, reconciliação, status de mensagens, HTTP, configuração e backup/restauração. Inclui assinaturas Mercado Pago com timestamp em segundos e milissegundos. Saída em `test-output/backend-tests.txt`.
