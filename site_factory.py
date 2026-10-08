@@ -1,15 +1,24 @@
-"""Deterministic, fact-grounded HTML for generated barber previews and sites."""
+"""Deterministic, fact-grounded HTML for generated business previews and sites."""
 
 from __future__ import annotations
 
 import html
 import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Mapping
+from urllib.parse import quote_plus, urlparse
+
+from brand_assets import normalize_visual, readable_accent, selected_assets
+from site_templates import BASE_CSS, FALLBACK, MOBILE_CSS, SEGMENTS, TEMPLATE_CSS
 
 
 _SINGLE_VALUE_FIELDS = ("name", "address", "hours", "phone")
 _LAYOUTS = {"classic", "editorial", "minimal"}
+LINK_FIELDS = ("booking", "whatsapp", "email", "instagram", "facebook")
+_LINK_HOSTS = {"whatsapp": ("wa.me", "whatsapp.com"), "instagram": ("instagram.com",), "facebook": ("facebook.com",)}
+_EMAIL = re.compile(r"[A-Za-z0-9.!#$%&*+/_=?^-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\Z")
+_EXTERNAL = ' target="_blank" rel="noopener noreferrer"'
 
 
 def _text(value: object) -> str:
@@ -49,47 +58,62 @@ def _confirmed_facts(lead: Mapping[str, object]) -> dict[str, list[str]]:
     return collected
 
 
-_LAYOUT_CSS = {
-    "classic": """
-      :root{--ink:#202821;--muted:#657168;--paper:#f3f0e8;--accent:#a77b49;--panel:#e6e1d5}
-      body{background:var(--paper);color:var(--ink);font-family:Arial,sans-serif}
-      .shell{max-width:1180px;margin:auto;padding:0 6vw}
-      .topbar{display:flex;justify-content:space-between;align-items:center;padding:28px 0;border-bottom:1px solid #d4d0c6}
-      .brand{font:600 20px Georgia,serif}.hero{padding:74px 0 66px;display:grid;grid-template-columns:1.25fr .75fr;gap:9%;align-items:center}
-      h1{font:400 clamp(48px,7vw,88px)/.98 Georgia,serif;letter-spacing:-.045em;margin:18px 0 28px;max-width:780px}
-      .hero-mark{min-height:300px;border-radius:180px 180px 12px 12px;background:linear-gradient(145deg,#27372d,#64705a);display:grid;place-items:center;color:#f3f0e8;font:italic 96px Georgia,serif}
-      .services{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:18px}
-      .service{background:#fffdf8;padding:24px;border-top:3px solid var(--accent)}
-      .visit{background:var(--panel);padding:32px;display:grid;grid-template-columns:1fr 1fr;gap:24px}
-    """,
-    "editorial": """
-      :root{--ink:#28221e;--muted:#776b60;--paper:#e9e2d6;--accent:#9d4e32;--panel:#d9cdbb}
-      body{background:var(--paper);color:var(--ink);font-family:Georgia,serif}
-      .shell{max-width:1320px;margin:auto;padding:0 7vw}
-      .topbar{display:flex;justify-content:space-between;align-items:center;padding:20px 0;border-top:5px solid var(--ink);border-bottom:1px solid var(--ink)}
-      .brand{font:700 17px Arial,sans-serif;letter-spacing:.11em;text-transform:uppercase}.hero{padding:62px 0 80px;position:relative}
-      h1{font:400 clamp(60px,11vw,150px)/.82 Georgia,serif;letter-spacing:-.07em;margin:22px 0 30px;max-width:1100px}
-      .hero-mark{position:absolute;right:8%;top:55px;border:1px solid var(--accent);color:var(--accent);width:100px;height:100px;border-radius:50%;display:grid;place-items:center;font:italic 54px Georgia,serif;transform:rotate(-12deg)}
-      .services{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--ink);border-left:1px solid var(--ink)}
-      .service{padding:24px;min-height:135px;border-right:1px solid var(--ink);border-bottom:1px solid var(--ink)}
-      .visit{padding:38px 0;border-top:4px solid var(--ink);border-bottom:1px solid var(--ink);display:grid;grid-template-columns:1fr 1fr;gap:24px}
-    """,
-    "minimal": """
-      :root{--ink:#202124;--muted:#666b70;--paper:#fff;--accent:#315b50;--panel:#f2f4f3}
-      body{background:var(--paper);color:var(--ink);font-family:Arial,sans-serif}
-      .shell{max-width:900px;margin:auto;padding:0 7vw}
-      .topbar{display:flex;justify-content:space-between;align-items:center;padding:25px 0;border-bottom:1px solid #e3e5e4}
-      .brand{font-weight:700}.hero{padding:76px 0 70px;max-width:700px}
-      h1{font:600 clamp(42px,7vw,76px)/1.02 Arial,sans-serif;letter-spacing:-.055em;margin:18px 0 24px}
-      .hero-mark{display:none}
-      .services{display:grid;grid-template-columns:1fr;border-top:1px solid #dfe2e0}
-      .service{padding:20px 0;border-bottom:1px solid #dfe2e0}
-      .visit{background:var(--panel);padding:28px;margin-top:56px;display:grid;grid-template-columns:1fr 1fr;gap:24px}
-    """,
-}
+def _segment(value: object) -> str:
+    """Template family for what the operator typed: "Pet shops" and "Clínica veterinária" are both petshop."""
+    text = unicodedata.normalize("NFKD", str(value or "")).encode("ascii", "ignore").decode().casefold()
+    return next((key for key, spec in SEGMENTS.items() if re.search(spec["match"], text)), "")
 
 
-def render_site(lead: Mapping[str, object], final: bool = False) -> str:
+def fact_link(field: str, value: str) -> tuple[str, str]:
+    """Safe (href, label) for a contact fact, so nothing typed or scraped becomes an arbitrary link."""
+    value = value.strip()
+    if field == "email":
+        if not _EMAIL.match(value):
+            raise ValueError("E-mail inválido.")
+        return "mailto:" + value, value
+    if field == "whatsapp" and not value.lower().startswith("http"):
+        digits = re.sub(r"\D", "", value)
+        if not 10 <= len(digits) <= 13:
+            raise ValueError("WhatsApp inválido; informe o número com DDD ou o link wa.me.")
+        return "https://wa.me/" + (digits if len(digits) > 11 else "55" + digits), value
+    if field == "instagram" and re.fullmatch(r"@?[A-Za-z0-9._]{1,30}", value):
+        value = "https://www.instagram.com/" + value.lstrip("@") + "/"
+    parsed = urlparse(value)
+    host = (parsed.hostname or "").removeprefix("www.")
+    allowed = _LINK_HOSTS.get(field)
+    if (parsed.scheme != "https" or not host or parsed.username or parsed.password
+            or any(ord(char) < 33 for char in value)
+            or allowed and not any(host == name or host.endswith("." + name) for name in allowed)):
+        raise ValueError(f"Link de {field} inválido; use o endereço https do perfil ou da página.")
+    handle = parsed.path.strip("/").split("/")[0]
+    labels = {"whatsapp": "Abrir conversa", "instagram": "@" + handle if handle else "Instagram", "facebook": "Facebook"}
+    return value, labels.get(field, host)
+
+
+def _anchor(link: tuple[str, str], classes: str = "") -> str:
+    href, label = link
+    attribute = f' class="{classes}"' if classes else ""
+    return f'<a{attribute} href="{_text(href)}"{_EXTERNAL if href.startswith("https://") else ""}>{_text(label)}</a>'
+
+
+def _asset_url(asset: Mapping[str, object], urls: Mapping[str, str] | None) -> str:
+    value = urls.get(asset["id"]) if isinstance(urls, Mapping) else None
+    if not isinstance(value, str) or not value or any(ord(char) < 32 for char in value):
+        raise ValueError("Falta URL segura para imagem selecionada.")
+    if not (value.startswith("/") and not value.startswith("//") or value.startswith("assets/") or value.startswith("https://")) or "\\" in value:
+        raise ValueError("URL de imagem selecionada inválida.")
+    return _text(value)
+
+
+def _image(asset: Mapping[str, object], url: str, *, cover: bool = False) -> str:
+    loading = ' fetchpriority="high"' if cover else ' loading="lazy"'
+    return (f'<img src="{url}" alt="{_text(asset["alt"])}" '
+            f'width="{asset["width"]}" height="{asset["height"]}" '
+            f'decoding="async"{loading}>')
+
+
+def render_site(lead: Mapping[str, object], final: bool = False,
+                asset_urls: Mapping[str, str] | None = None) -> str:
     """Render a safe standalone site from confirmed facts in a lead mapping.
 
     Preview output is always marked and excluded from indexing. Final output is
@@ -116,6 +140,21 @@ def render_site(lead: Mapping[str, object], final: bool = False) -> str:
     if not isinstance(layout, str) or layout not in _LAYOUTS:
         raise ValueError("Layout inválido; use classic, editorial ou minimal.")
 
+    visual = normalize_visual(lead.get("visual"))
+    selected = selected_assets(visual)
+    resolved = {
+        asset["id"]: _asset_url(asset, asset_urls)
+        for asset in [selected["logo"], selected["cover"], *selected["gallery"]] if asset
+    }
+    palette = visual.get("palette")
+    palette_css = ""
+    if palette and palette["confirmed"]:
+        accent_ink = readable_accent(palette["accent"], (palette["background"], palette["panel"]))
+        palette_css = (":root{" +
+                       f'--ink:{palette["text"]};--muted:{palette["text"]};'
+                       f'--paper:{palette["background"]};--accent:{accent_ink};'
+                       f'--panel:{palette["panel"]}' + "}")
+
     safe_name = _text(name)
     safe_address = _text(address)
     safe_title = f"{safe_name} | Serviços e endereço"
@@ -129,44 +168,103 @@ def render_site(lead: Mapping[str, object], final: bool = False) -> str:
         banner = "DEMONSTRAÇÃO · Proposta de site. Publicação sujeita à aprovação do responsável."
     banner_html = f'<aside class="notice">{_text(banner)}</aside>' if banner else ""
 
-    phone_html = ""
-    if phones:
-        phone = phones[0]
-        dial = re.sub(r"[^\d+]", "", phone)
-        if dial:
-            phone_html = f'<p><a href="tel:{_text(dial)}">{_text(phone)}</a></p>'
-    hours_html = f"<p>{' · '.join(_text(value) for value in hours)}</p>" if hours else ""
+    segment = _segment(lead.get("segment"))
+    copy = SEGMENTS.get(segment, FALLBACK)
+    styles = TEMPLATE_CSS[(segment or "barbearia", layout)]
+    services_label = _text(copy["services"])
+    since = facts.get("since", [""])[0]
+    eyebrow = " · ".join(part for part in (copy["label"], f"desde {since}" if since.isdigit() else since) if part)
+    eyebrow_html = f'<p class="eyebrow">{_text(eyebrow[:1].upper() + eyebrow[1:])}</p>' if eyebrow else ""
+
+    # Every further confirmed finding has its own place; a section with nothing confirmed is left out.
+    links = {field: fact_link(field, facts[field][0]) for field in LINK_FIELDS if facts.get(field)}
+    dial = re.sub(r"[^\d+]", "", phones[0]) if phones else ""
+    calls = [("Agendar", links["booking"][0])] if "booking" in links else []
+    if "whatsapp" in links:
+        calls.append(("WhatsApp", links["whatsapp"][0]))
+    if dial:
+        calls.append(("Ligar", "tel:" + dial))
+    cta_html = "".join(_anchor((href, label), "btn hero-cta" if index == 0 else "btn alt hero-alt")
+                       for index, (label, href) in enumerate(calls[:2]))
+    # The same actions close the page, sit in the header on wide screens and stay within thumb reach on phones.
+    closing_html = "".join(_anchor((href, label), "btn" if index == 0 else "btn alt") for index, (label, href) in enumerate(calls))
+    top_cta_html = _anchor((calls[0][1], calls[0][0]), "btn top-cta") if calls else ""
+
+    # A price that names a listed service sits beside it; any other priced item joins the list.
+    priced, extra_items = {}, []
+    listed = {_normalized(service) for service in services}
+    for entry in facts.get("price", []):
+        match = re.match(r"(.*?)[\s:–—-]*(R\$\s*\d.*)$", entry)
+        label, amount = (match.group(1).strip(), match.group(2).strip()) if match else (entry, "")
+        if _normalized(label) in listed:
+            priced[_normalized(label)] = amount
+        else:
+            extra_items.append((label or amount, amount if label else ""))
+    items = [(service, priced.get(_normalized(service), "")) for service in services] + extra_items
     service_html = "".join(
-        f'<article class="service"><h3>{_text(service)}</h3></article>'
-        for service in services
+        f'<article class="service"><h3>{_text(label)}</h3>'
+        + (f'<span class="price">{_text(amount)}</span>' if amount else "") + "</article>"
+        for label, amount in items
     )
+
+    about_html = (f'<section class="about-block" id="sobre"><div class="wrap block-in"><h2>Sobre</h2>'
+                  f'<p class="about-text">{_text(facts["about"][0])}</p></div></section>') if facts.get("about") else ""
+
+    map_link = ("https://www.google.com/maps/search/?api=1&query=" + quote_plus(f"{name}, {address}"), "Ver no mapa")
+    contact = [("Endereço", f'{safe_address}<br>{_anchor(map_link, "map-link")}')]
+    if hours:
+        contact.append(("Horário", "<br>".join(_text(value) for value in hours)))
+    if dial:
+        contact.append(("Telefone", _anchor(("tel:" + dial, phones[0]))))
+    contact += [(title, _anchor(links[field])) for field, title in
+                (("whatsapp", "WhatsApp"), ("email", "E-mail"), ("booking", "Agendamento")) if field in links]
+    social = [_anchor(links[field]) for field in ("instagram", "facebook") if field in links]
+    if social:
+        contact.append(("Redes sociais", "<br>".join(social)))
+    contact_html = "".join(f"<div><dt>{title}</dt><dd>{body}</dd></div>" for title, body in contact)
+
+    # What a visitor checks first, right under the name: when it opens, where it is, what others say.
+    quick = [("Horário", "<br>".join(_text(value) for value in hours))] if hours else []
+    quick.append(("Endereço", f"{safe_address} {_anchor(map_link)}"))
+    if facts.get("rating"):
+        origin = next((str(fact.get("source") or "") for fact in lead["facts"]
+                       if isinstance(fact, Mapping) and fact.get("verified") is True and fact.get("field") == "rating"), "")
+        host = (urlparse(origin).hostname or "").removeprefix("www.") if origin.startswith("http") else ""
+        quick.append(("Avaliação", _text(facts["rating"][0]) + (f"<small>Fonte: {_text(host)}</small>" if host else "")))
+    quick_html = ('<section class="quick-block" aria-label="Informações rápidas"><div class="wrap"><dl class="quick">'
+                  + "".join(f"<div><dt>{title}</dt><dd>{body}</dd></div>" for title, body in quick)
+                  + "</dl></div></section>") if len(quick) > 1 else ""
+    dock_html = "".join(_anchor((href, label)) for label, href in calls[:2] + [("Mapa", map_link[0])])
     safe_layout = _text(layout)
-    styles = _LAYOUT_CSS[layout]
+    logo_html = _image(selected["logo"], resolved[selected["logo"]["id"]]) if selected["logo"] else ""
+    brand_html = f'{logo_html}<span>{safe_name}</span>'
+    cover_html = (f'<div class="hero-visual">{_image(selected["cover"], resolved[selected["cover"]["id"]], cover=True)}</div>'
+                  if selected["cover"] else f'<div class="hero-mark" aria-hidden="true">{_text(name[0])}</div>')
+    gallery = [asset for asset in selected["gallery"] if not selected["cover"] or asset["id"] != selected["cover"]["id"]]
+    gallery_html = (f'<section class="gallery-block" id="fotos" aria-label="Fotos"><div class="wrap block-in"><h2>Fotos</h2>'
+                    f'<div class="gallery">{"".join(_image(asset, resolved[asset["id"]]) for asset in gallery)}</div></div></section>') if gallery else ""
+    hero_class = "hero has-cover" if selected["cover"] else "hero"
+    nav_html = "".join(f'<a href="#{target}">{label}</a>' for target, label, shown in (
+        ("sobre", "Sobre", about_html), ("servicos", services_label, True),
+        ("fotos", "Fotos", gallery_html), ("visite", "Contato", True)) if shown)
     return f'''<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="{robots}">
 <meta name="description" content="{safe_description}">
 <meta name="referrer" content="no-referrer"><link rel="icon" href="data:,">
-<title>{safe_title}</title><style>
-*{{box-sizing:border-box}}html{{scroll-behavior:smooth}}body{{margin:0;line-height:1.55}}
-{styles}
-.notice{{padding:12px 18px;background:#202821;color:#fff;text-align:center;font:700 12px/1.4 Arial,sans-serif;letter-spacing:.04em}}
-.topbar a,.service a{{color:inherit}}.topbar a{{font:600 13px Arial,sans-serif;text-decoration:none}}
-.eyebrow{{font:700 11px/1.4 Arial,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}}
-.intro{{color:var(--muted);font-size:18px;max-width:570px}}
-.section{{padding:38px 0 54px}}.section-heading{{font:400 32px/1.1 Georgia,serif;margin:10px 0 26px}}
-.service h3{{font-size:20px;margin:0}}.visit h2{{font:400 27px/1.15 Georgia,serif;margin:4px 0 12px}}
-.visit p{{margin:8px 0}}.visit a{{color:var(--accent)}}footer{{padding:26px 0 38px;color:var(--muted);font:12px Arial,sans-serif;border-top:1px solid #d8dbd9}}
-a:focus-visible{{outline:3px solid var(--accent);outline-offset:4px}}
-@media(max-width:650px){{.shell{{padding-left:6vw;padding-right:6vw}}.topbar{{gap:16px}}.brand{{font-size:15px}}.hero{{padding:54px 0;display:block}}.hero-mark{{display:none}}.visit{{grid-template-columns:1fr}}.editorial .services{{grid-template-columns:1fr}}}}
-@media(prefers-reduced-motion:reduce){{html{{scroll-behavior:auto}}}}
-</style></head><body class="{safe_layout} layout-{safe_layout}">
-{banner_html}<div class="shell"><nav class="topbar"><strong class="brand">{safe_name}</strong><a href="#servicos">Serviços ↗</a></nav>
-<main class="hero"><p class="eyebrow">Barbearia</p><h1>{safe_name}</h1>
-<p class="intro">Conheça os serviços disponíveis e encontre o endereço.</p>
-<div class="hero-mark" aria-hidden="true">{_text(name[0])}</div></main>
-<section class="section" id="servicos"><p class="eyebrow">Serviços</p><h2 class="section-heading">Serviços confirmados</h2><div class="services">{service_html}</div></section>
-<section class="visit" id="visite"><div><p class="eyebrow">Endereço</p><h2>Como encontrar</h2><p>{safe_address}</p></div>
-<div>{f'<h2>Informações</h2>{hours_html}{phone_html}' if hours_html or phone_html else ''}</div></section>
-<footer><strong>{safe_name}</strong></footer></div></body></html>'''
+<title>{safe_title}</title><style>{BASE_CSS}{styles}{MOBILE_CSS}{palette_css}</style></head>
+<body class="{safe_layout} layout-{safe_layout} segment-{segment or "geral"}">
+{banner_html}<div class="page"><header class="top"><div class="wrap top-in"><strong class="brand">{brand_html}</strong>
+<nav aria-label="Seções">{nav_html}</nav>{top_cta_html}</div></header>
+<main><section class="{hero_class}"><div class="wrap hero-in"><div class="hero-copy">{eyebrow_html}<h1>{safe_name}</h1>
+<p class="intro">{_text(copy["intro"])}</p><p class="actions">{cta_html}<a class="hero-link" href="#visite">Como chegar</a></p></div>
+{cover_html}</div></section>
+{quick_html}
+{about_html}
+<section class="services-block" id="servicos"><div class="wrap block-in"><h2>{services_label}</h2><div class="services">{service_html}</div></div></section>
+{gallery_html}
+<section class="visit-block" id="visite"><div class="wrap block-in"><div class="visit-lead"><h2>Contato</h2><p class="actions">{closing_html}</p></div>
+<dl class="visit">{contact_html}</dl></div></section></main>
+<footer><div class="wrap"><strong>{safe_name}</strong><span>{safe_address}</span></div></footer></div>
+<nav class="dock" aria-label="Ações rápidas">{dock_html}</nav></body></html>'''

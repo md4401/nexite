@@ -77,7 +77,7 @@ def reserve_query_slot(connect, provider: str = "web", interval: float = 1.0,
     """Atomically reserve a provider slot across workers; return seconds to wait."""
     if isinstance(interval, bool) or not isinstance(interval, (int, float)) or interval < 0:
         raise ValueError("interval must be a non-negative number")
-    provider_key = "research-query:" + hashlib.sha256(str(provider).strip().casefold().encode()).hexdigest()
+    provider_key = _provider_key("research-query:", provider)
     now = float(clock())
     interval = float(interval)
     with connect() as db:
@@ -94,6 +94,52 @@ def reserve_query_slot(connect, provider: str = "web", interval: float = 1.0,
             (provider_key, now + interval, interval, interval, interval),
         ).fetchone()[0]
     return max(0.0, float(scheduled_end) - interval - now)
+
+
+def query_cooldown(connect, provider: str = "web", clock=time.time) -> float:
+    """Return the remaining shared provider cooldown, if any."""
+    now = float(clock())
+    with connect() as db:
+        if isinstance(db, sqlite3.Connection):
+            db.execute("CREATE TABLE IF NOT EXISTS cloud_rate_limits "
+                       "(id TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires_at REAL NOT NULL)")
+        row = db.execute("SELECT expires_at FROM cloud_rate_limits WHERE id=?",
+                          (_provider_key("research-backoff:", provider),)).fetchone()
+    return max(0.0, float(row[0]) - now) if row else 0.0
+
+
+def record_query_failure(connect, provider: str = "web", base_delay: float = 5.0,
+                         max_delay: float = 30.0, clock=time.time) -> float:
+    """Increase a shared, capped exponential cooldown after provider failures."""
+    if (isinstance(base_delay, bool) or isinstance(max_delay, bool)
+            or not isinstance(base_delay, (int, float)) or not isinstance(max_delay, (int, float))
+            or base_delay < 0 or max_delay < base_delay):
+        raise ValueError("cooldown delays must be non-negative and max_delay >= base_delay")
+    now = float(clock())
+    key = _provider_key("research-backoff:", provider)
+    with connect() as db:
+        if isinstance(db, sqlite3.Connection):
+            db.execute("CREATE TABLE IF NOT EXISTS cloud_rate_limits "
+                       "(id TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires_at REAL NOT NULL)")
+        failures = int(db.execute(
+            "INSERT INTO cloud_rate_limits(id,hits,expires_at) VALUES(?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET hits=cloud_rate_limits.hits+1 "
+            "RETURNING hits", (key, 1, now)).fetchone()[0])
+        delay = min(float(max_delay), float(base_delay) * (2 ** min(failures - 1, 30)))
+        db.execute("UPDATE cloud_rate_limits SET expires_at=? WHERE id=?", (now + delay, key))
+    return delay
+
+
+def clear_query_failures(connect, provider: str = "web") -> None:
+    """Clear the shared provider cooldown after a successful search."""
+    with connect() as db:
+        db.execute("DELETE FROM cloud_rate_limits WHERE id=?",
+                   (_provider_key("research-backoff:", provider),))
+
+
+def _provider_key(prefix: str, provider: str) -> str:
+    digest = hashlib.sha256(str(provider).strip().casefold().encode()).hexdigest()
+    return prefix + digest
 
 
 def candidate_snapshot(candidate: dict, now=None) -> dict:

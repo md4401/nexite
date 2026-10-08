@@ -2,6 +2,8 @@
 
 Revisado no código local em 8 de outubro de 2026. Resultados reais citados são registros anteriores; esta revisão não testa credenciais nem disponibilidade dos provedores.
 
+**Incremento local:** páginas aceitas para a unidade geram referências visuais estruturadas (`url`, página de origem, descrição e tipo sugerido), até 12 URLs públicas únicas por cadastro. A pesquisa não baixa imagens, não atesta autorização e não as coloca no site. Falhas repetidas da metabusca compartilham uma espera de 5/10/20/30 segundos; o painel mostra pesquisas atrasadas e outras pendências operacionais.
+
 A tela **Buscar negócios** consulta a internet por cidade, segmento e bairro. Executa uma pesquisa em segundo plano, mostra progresso e registra o histórico em SQLite local ou no Neon em produção.
 
 ## Disponível sem chave
@@ -10,7 +12,7 @@ A tela **Buscar negócios** consulta a internet por cidade, segmento e bairro. E
 - Descoberta e pesquisa de perfis públicos indexados do Instagram e Facebook. Não usa Graph API nem login do operador; não acessa perfis privados ou contorna bloqueios.
 - Pesquisa de referências indexadas do Google Maps, quando disponíveis, com links para consultar cada negócio. Sem chave, isso não equivale a uma consulta direta à Places API.
 - Pesquisa da presença digital em outras páginas e identificação de possíveis sites próprios.
-- Extração de nome, endereço, telefone, serviços e horários de trechos indexados e páginas públicas. Leitura de páginas de contato, serviços e agendamento, respeitando robots.txt. Registra e-mails, links do WhatsApp/agendamento, preços publicados e referências de imagens quando presentes; não copia imagens para os sites.
+- Extração de nome, endereço, telefone, serviços e horários de trechos indexados e páginas públicas. Leitura de páginas de contato, serviços e agendamento, respeitando robots.txt. Registra e-mails, links do WhatsApp/agendamento, preços publicados e referências de imagens de `og:image`, `<img>`/`srcset` simples e dados estruturados vinculados à unidade; não baixa esses arquivos nem os copia para os sites.
 - Registro do link, trecho, fonte e data. Todos os achados entram **sem confirmação**. Informações já confirmadas, autorizações, aprovações e avaliações manuais não são sobrescritas pela pesquisa.
 - Comparação de valores entre domínios: concordâncias e possíveis divergências de telefone, endereço e horário ficam visíveis. Não confirma informações automaticamente.
 - Pesquisa em etapas: identidade da unidade, verificação de site, leitura pública e complemento dos dados ausentes. Contatos, serviços e horários só recebem consultas adicionais para candidatos com identidade suficiente e nenhum site identificado.
@@ -18,12 +20,12 @@ A tela **Buscar negócios** consulta a internet por cidade, segmento e bairro. E
 - Lotes de até 100 negócios, até 8 bairros adicionais, profundidade configurável, fila de até 10 pesquisas, segunda tentativa em consultas com falha e retomada com resultados salvos.
 - Conferência por nome, cidade e endereço completo ou Place ID compatível. Nome/cidade e telefone isolado não autorizam fusão de unidades; correspondências ambíguas ficam pendentes. Nomes genéricos e publicações sociais são descartados como candidatos.
 - Evidências web válidas podem ser reaproveitadas por até 7 dias, mantendo fonte e data originais. A opção de atualização completa ignora o reaproveitamento entre pesquisas. Consultas iguais dentro do lote são deduplicadas; erros não entram no cache.
-- Intervalo de consultas coordenado entre workers pelo banco existente, espera progressiva para falhas temporárias e suspensão da fonte no lote após bloqueio de acesso.
+- Intervalo de consultas coordenado entre workers pelo banco existente, espera compartilhada progressiva de 5/10/20/30 segundos para falhas do provedor e suspensão da fonte no lote após bloqueio de acesso.
 - Pesquisa diária alterna Centro, Presidente Altino, Bela Vista, Vila Yara e Quitaúna em Osasco, usando o histórico retido. O worker da nuvem preserva até 30 pesquisas recentes, além das pesquisas ainda ativas. Outras cidades usam busca geral.
 
 Motores públicos podem retornar resultados incompletos, limitar requisições ou ficar indisponíveis. O histórico mostra falhas por fonte. Ausência de resultados não prova ausência de site. O operador precisa conferir a unidade correta e possíveis conflitos.
 
-As consultas lógicas são executadas uma por vez, com intervalo de um segundo e espera de cinco segundos antes da segunda tentativa. A metabusca usa Google, DuckDuckGo, Brave, Mojeek e Yahoo; pode consultar mais de um desses motores internamente. O tempo de espera por requisição é de 15 segundos. Esses cuidados reduzem pressão sobre os provedores, mas não removem bloqueios ou quotas externas.
+As consultas lógicas são executadas uma por vez, com intervalo básico de um segundo. Falhas consecutivas do provedor aplicam espera compartilhada de 5, 10, 20 e até 30 segundos, reiniciada após sucesso; a segunda tentativa também respeita esse intervalo. A metabusca usa Google, DuckDuckGo, Brave, Mojeek e Yahoo; pode consultar mais de um desses motores internamente. O tempo de espera por requisição é de 15 segundos. Esses cuidados reduzem pressão sobre os provedores, mas não removem bloqueios ou quotas externas.
 
 As observações distinguem limite de requisições, acesso bloqueado, timeout, falha de conexão e falha na validação segura, quando a exceção disponibiliza esse motivo. Falhas genéricas continuam identificadas como indisponibilidade. Os históricos antigos mantêm o erro registrado; a interface traduz o nome técnico genérico. Cada nova consulta indisponível também mostra a observação no relatório do negócio. Instagram, Facebook e referências do Maps compartilham a mesma metabusca, portanto um bloqueio pode afetar todas essas fontes sem indicar indisponibilidade das plataformas em si.
 

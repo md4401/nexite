@@ -21,6 +21,9 @@ const child = spawn(process.env.VITRINE_PYTHON || 'python', [process.env.VITRINE
     VITRINE_DB:dbPath,
     NEXITE_DATABASE_URL:'',
     DATABASE_URL:'',
+    BLOB_READ_WRITE_TOKEN:'',
+    VERCEL:'',
+    NEXITE_SERVERLESS:'',
     VITRINE_LIVE:'0',
     VITRINE_PUBLIC_BASE:'',
     VITRINE_WHATSAPP_NUMBER:'',
@@ -151,8 +154,9 @@ async function screenshot(page, name) {
   report.intakeOrigin = (await intakeHeadersPromise).origin || null;
   assert.equal(report.intakeOrigin, url, 'Native intake form should submit with its same-origin Origin header');
   await page.getByText('aguardando confirmação', {exact:false}).first().waitFor();
-  await page.getByText('A validação por WhatsApp ficará disponível quando a Nexite configurar o canal.', {exact:false}).waitFor();
-  checked('Public intake creates a private customer portal with unverified facts and no configured WhatsApp channel');
+  await page.getByText('A Nexite vai confirmar seus dados pelo telefone informado antes de gerar a demonstração.', {exact:false}).waitFor();
+  assert.equal(await page.locator('a[href^="https://wa.me/"]').count(),0);
+  checked('Public intake creates a private portal with unverified facts and assisted verification when WhatsApp is not configured');
 
   const created = await page.request.post(`${url}/api/leads`, {
     headers:{'X-Vitrine-Request':'1','Content-Type':'application/json'},

@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),asse
 const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'vitrine-search-audit-'));
 const output=path.join(root,'test-output');fs.mkdirSync(output,{recursive:true});
 const reports=path.join(root,'reports');fs.mkdirSync(reports,{recursive:true});
-const server=spawn(process.env.VITRINE_PYTHON||'python',['tests/fixture_server.py','--port','0'],{cwd:root,env:{...process.env,VITRINE_DB:path.join(tmp,'test.sqlite3'),NEXITE_DATABASE_URL:'',DATABASE_URL:'',VITRINE_LIVE:'0',VITRINE_OPERATOR_PASSWORD:'',VITRINE_PUBLIC_BASE:'',GOOGLE_MAPS_API_KEY:''},windowsHide:true});
+const server=spawn(process.env.VITRINE_PYTHON||'python',['tests/fixture_server.py','--port','0'],{cwd:root,env:{...process.env,VITRINE_DB:path.join(tmp,'test.sqlite3'),NEXITE_DATABASE_URL:'',DATABASE_URL:'',VITRINE_LIVE:'0',VITRINE_OPERATOR_PASSWORD:'',VITRINE_WHATSAPP_NUMBER:'',WHATSAPP_ACCESS_TOKEN:'',MERCADOPAGO_ACCESS_TOKEN:'',BLOB_READ_WRITE_TOKEN:'',VERCEL:'',NEXITE_SERVERLESS:'',VITRINE_PUBLIC_BASE:'',GOOGLE_MAPS_API_KEY:''},windowsHide:true});
 const report={fixture:true,checks:[],errors:[],viewports:[]};let browser;
 (async()=>{
   const url=await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(new Error('Server startup timeout')),15000);server.stdout.on('data',s=>{const m=s.toString().match(/http:\/\/127\.0\.0\.1:\d+/);if(m){clearTimeout(timeout);resolve(m[0]);}});server.on('error',reject);});

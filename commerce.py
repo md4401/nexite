@@ -10,11 +10,13 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from urllib.parse import urlparse, quote
 import qualification
 import site_factory
 import providers
 import sales_assistant
+import asset_storage
 
 
 def now():
@@ -59,12 +61,13 @@ CONSENT_TEXT = 'Autorizo a Nexite a conversar comigo pelo WhatsApp sobre esta pr
 
 
 class CommerceService:
-    def __init__(self, connect, get_lead, new_lead, store_lead, event, settings, make_preview, preview_current, provider_api=None, env=None):
+    def __init__(self, connect, get_lead, new_lead, store_lead, event, settings, make_preview, preview_current, provider_api=None, env=None, media_root=None):
         self.connect, self.get_lead, self.new_lead, self.store_lead = connect, get_lead, new_lead, store_lead
         self.event, self.settings = event, settings
         self.make_preview, self.preview_current = make_preview, preview_current
         self.providers = provider_api or providers
         self.env = os.environ if env is None else env
+        self.media_root = media_root or (lambda: Path(self.env.get('VITRINE_DB', 'data/vitrine.sqlite3')).parent / 'assets')
         self.stop = threading.Event()
         self.worker = None
 
@@ -104,6 +107,7 @@ class CommerceService:
             orders = [json.loads(r[0]) for r in db.execute('SELECT data FROM commerce_orders ORDER BY rowid DESC LIMIT 40')]
             for order in orders:
                 order.pop('site_html', None)
+                order.pop('site_zip_html', None)
             exceptions = [dict(r) for r in db.execute("SELECT * FROM commerce_exceptions WHERE status='open' ORDER BY at DESC LIMIT 40")]
             messages = [{**dict(r), 'data': json.loads(r['data'])} for r in db.execute('SELECT * FROM commerce_messages ORDER BY at DESC LIMIT 50')]
             row = db.execute('SELECT data FROM commerce_simulations WHERE id=1').fetchone()
@@ -486,7 +490,12 @@ class CommerceService:
                         raise ValueError('Publicação exige pagamento confirmado da versão atual.')
                     order = json.loads(row_order[0])
                     if not order.get('site_html'):
-                        order.update(site_html=site_factory.render_site(lead, final=True), site_token=secrets.token_urlsafe(24), status='published', published_at=now())
+                        assets = asset_storage.active(lead)
+                        asset_storage.files(self.media_root(), lead['id'], assets)
+                        token = secrets.token_urlsafe(24)
+                        order.update(site_html=site_factory.render_site(lead, final=True, asset_urls=asset_storage.urls(assets, '/site/' + token + '/assets')),
+                                     site_zip_html=site_factory.render_site(lead, final=True, asset_urls=asset_storage.urls(assets)),
+                                     asset_manifest=assets, site_token=token, status='published', published_at=now())
                         self.save_order(db, order)
                         self.event(db, lead['id'], 'Site entregue pelo servidor; domínio e disponibilidade dependem da infraestrutura pública')
                         self.enqueue(db, lead, 'reply', 'delivery-' + order['id'])
@@ -548,16 +557,18 @@ class CommerceService:
         return {'ok': True}
 
     def published(self, token):
+        with self.connect() as db:
+            order = self.published_order(db, token)
+            return order.get('site_html') if order else None
+
+    def published_order(self, db, token):
         if not re.fullmatch(r'[A-Za-z0-9_-]{16,80}', token):
             return None
-        with self.connect() as db:
-            for row in db.execute("SELECT data FROM commerce_orders WHERE status='published'"):
-                order = json.loads(row[0])
-                if secrets.compare_digest(str(order.get('site_token', '')), token):
-                    lead = self.get_lead(db, order['lead_id'])
-                    if lead.get('archived'):
-                        return None
-                    return order.get('site_html')
+        for row in db.execute("SELECT data FROM commerce_orders WHERE status='published'"):
+            order = json.loads(row[0])
+            if secrets.compare_digest(str(order.get('site_token', '')), token):
+                lead = self.get_lead(db, order['lead_id'])
+                return None if lead.get('archived') else order
         return None
 
     def start_worker(self):

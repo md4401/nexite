@@ -193,7 +193,7 @@ class PageParser(HTMLParser):
         self.hidden = 0
         self.in_json = False
         self.buffer = []
-        self.meta, self.images = {}, []
+        self.meta, self.images, self.image_roles = {}, [], {}
         self.anchor, self.link_labels = None, {}
 
     def handle_starttag(self, tag, attrs):
@@ -207,10 +207,24 @@ class PageParser(HTMLParser):
             self.anchor=(attrs['href'],[])
         if tag == 'meta':
             key = attrs.get('property', attrs.get('name', '')).lower()
-            if key in ('description', 'og:description', 'og:title', 'og:image'):
+            if key in ('description', 'og:description', 'og:title', 'og:image', 'og:image:alt'):
                 self.meta[key] = attrs.get('content', '')[:1500]
-        if tag == 'img' and attrs.get('src'):
-            self.images.append((attrs['src'], attrs.get('alt', '')[:150]))
+        if tag in ('img', 'source'):
+            alt = attrs.get('alt', '')[:150]
+            role = 'logo' if re.search(r'\blogo\b', ' '.join((alt, attrs.get('class', ''), attrs.get('id', ''))), re.I) else 'photo'
+            if tag == 'img' and attrs.get('src'):
+                self.images.append((attrs['src'], alt))
+                self.image_roles[attrs['src']] = role
+            # Simple srcset only: pick its largest width/density candidate.
+            candidates = []
+            for item in attrs.get('srcset', '').split(',')[:8]:
+                match = re.fullmatch(r'\s*(\S+)\s+(\d+(?:\.\d+)?)(w|x)\s*', item)
+                if match:
+                    candidates.append((float(match[2]), match[1]))
+            if candidates:
+                image = max(candidates)[1]
+                self.images.append((image, alt))
+                self.image_roles[image] = role
         if tag in ('p', 'div', 'li', 'h1', 'h2', 'h3', 'br', 'address', 'tr') and not self.hidden:
             self.text.append('\n')
 
@@ -318,7 +332,10 @@ def search(query, limit=8, page=1):
                                       backend='google,duckduckgo,brave,mojeek,yahoo')
     except DDGSException as exc:
         if str(exc).strip().rstrip('.')=='No results found':return []
-        results = enrichers.brave_search(query, limit, page)
+        try:
+            results = enrichers.brave_search(query, limit, page)
+        except Exception:
+            raise exc from None
         if results is None:
             raise
     normalized = []
@@ -618,9 +635,10 @@ def extract_public_page(text, url, name, city, trusted=False):
     facts.extend(fact for fact in suggested_facts(name,[{'url':url,'source':source_type(url),'snippet':description+'\n'+visible}],city,city_checked=True)[1:]
                  if not (structured_address and fact['field'] == 'address'))
     details, links = [], []
-    def add(kind, value, target=url):
+    def add(kind, value, target=url, **extra):
         if value and len(details)<40:
             entry={'kind':kind,'value':str(value)[:500],'url':target,'source':url,'at':timestamp(),'verified':False}
+            entry.update(extra)
             if not any(e['kind']==kind and e['value']==entry['value'] for e in details):
                 details.append(entry)
     for href in parser.links:
@@ -650,12 +668,30 @@ def extract_public_page(text, url, name, city, trusted=False):
         if re.search(r'R\$\s*\d+[.,]\d{2}',line):
             for price in re.finditer(r'R\$\s*\d+[.,]\d{2}',line):
                 add('price',line[max(0,price.start()-65):price.end()+40].strip())
-    images=list(parser.images)
-    if parser.meta.get('og:image'): images.insert(0,(parser.meta['og:image'],'Imagem de apresentação'))
-    for image,alt in images[:8]:
+    def add_image(image, alt='', role='photo'):
+        if not isinstance(image,str):return
         link=public_link(image,url)
-        if link: add('image',link+' '+alt)
+        if link:
+            alt=str(alt or '')[:150]
+            add('image',link+' '+alt,image_url=link,alt=alt,role=role,source_url=url)
+    if parser.meta.get('og:image'):
+        add_image(parser.meta['og:image'],parser.meta.get('og:image:alt','Imagem de apresentação'))
+    for image,alt in parser.images[:12]:
+        add_image(image,alt,parser.image_roles.get(image,'photo'))
+    def structured_images(value):
+        if isinstance(value,str):
+            yield value,''
+        elif isinstance(value,dict):
+            link=value.get('url') or value.get('contentUrl')
+            if isinstance(link,str):
+                yield link,value.get('caption') or value.get('name') or ''
+        elif isinstance(value,list):
+            for item in value[:12]:
+                yield from structured_images(item)
     for node in matching:
+        for field,role in (('logo','logo'),('image','photo')):
+            for image,alt in structured_images(node.get(field)):
+                add_image(image,alt,role)
         structured_links=node.get('sameAs',[])
         structured_links=structured_links if isinstance(structured_links,list) else [structured_links]
         for raw_link in [node.get('url','')]+structured_links[:12]:
@@ -854,6 +890,22 @@ def research_coverage(candidate):
             'missing':[label for key,label in fields.items() if key not in found],
             'domains':len({domain(s['url']) for s in candidate['sources'] if s['source']!='maps'}),
             'site_checks':candidate.get('site_checks',[])}
+
+def extra_facts(candidate):
+    """Findings beyond the five core fields, as suggestions: each has a place on the site once the operator confirms it."""
+    found = [(d['kind'], d['value'], d.get('source') or d.get('url', ''), 'encontrado na página; conferir')
+             for d in candidate.get('details', []) if d.get('kind') in ('email', 'whatsapp', 'booking', 'price', 'rating')]
+    found += [(s['source'], s['url'], s['url'], 'perfil encontrado; conferir se é desta unidade')
+              for s in candidate.get('sources', []) if s.get('source') in ('instagram', 'facebook') and profile_result(s)]
+    row = candidate.get('registry') or {}
+    if re.match(r'(19|20)\d\d', str(row.get('since') or '')):
+        found.append(('since', str(row['since'])[:4], f"{registry.SOURCE}, CNPJ {row.get('cnpj', '')}", 'abertura do CNPJ; pode não ser o início da atividade'))
+    bio = candidate.get('profile_bio') or {}
+    if bio.get('text'):
+        found.append(('about', bio['text'], bio['source'], 'biografia do perfil; conferir e ajustar'))
+    return [{'field': field, 'value': str(value)[:1000], 'source': source, 'verified': False, 'confidence': confidence}
+            for field, value, source, confidence in found if value and source]
+
 
 def service_status():
     available = importlib.util.find_spec('ddgs') is not None
@@ -1219,13 +1271,16 @@ class DiscoveryService:
                 if attempt:job['retries']=job.get('retries',0)+1
             delay = RETRY_DELAY * (2 ** (attempt - 1)) if attempt else QUERY_INTERVAL
             try:
-                if modern and QUERY_INTERVAL > 0:
-                    if attempt and stop.wait(delay):
+                if modern:
+                    cooldown = research_efficiency.query_cooldown(self.connect, "web")
+                    backoff = RETRY_DELAY * (2 ** (attempt - 1)) if attempt else 0
+                    if max(cooldown, backoff) > 0 and stop.wait(max(cooldown, backoff)):
                         job['queries'] -= 1
-                        job['retries'] -= 1
+                        if attempt: job['retries'] -= 1
                         return [],None
                     # Reserve after backoff; a minimum delay on a reserved slot lets workers collide.
-                    delay = research_efficiency.reserve_query_slot(self.connect, interval=QUERY_INTERVAL)
+                    delay = (research_efficiency.reserve_query_slot(self.connect, interval=QUERY_INTERVAL)
+                             if QUERY_INTERVAL > 0 else 0)
                 if stop.wait(delay):
                     job['queries'] -= 1
                     if attempt: job['retries'] -= 1
@@ -1239,6 +1294,7 @@ class DiscoveryService:
                 results=search(query,min(30,max(8,job['limit'])),page)
                 if source != 'web':results=[r for r in results if r['source']==source]
                 if modern:
+                    research_efficiency.clear_query_failures(self.connect, "web")
                     research_efficiency.remember_query(job, key, results)
                 if isinstance(stop, CloudStop):
                     self.progress(job, stop)
@@ -1247,6 +1303,8 @@ class DiscoveryService:
                 if isinstance(exc, CloudDeadlineExceeded):
                     raise
                 failure=search_failure(exc)
+                if modern:
+                    research_efficiency.record_query_failure(self.connect, "web")
                 if modern and failure == 'acesso bloqueado pelo provedor':
                     message = SOURCE_NAMES[source] + ': acesso bloqueado; novas tentativas desta fonte foram suspensas neste lote.'
                     job.setdefault('blocked_sources', {})[source] = message
@@ -1426,6 +1484,7 @@ class DiscoveryService:
         if not profile:
             return
         candidate['instagram'] = {'followers': profile['followers'], 'posts': profile['posts']}
+        candidate['profile_bio'] = {'text': profile['bio'].strip()[:600], 'source': row['url']}
         found = suggested_facts(candidate['name'], [{'url': row['url'], 'source': 'instagram', 'snippet': profile['bio']}], city, city_checked=True)[1:]
         candidate['facts'].extend({**fact, 'confidence': 'perfil oficial; conferir'} for fact in found)
         row.update(access='read', read_status='read', page_identity_facts={
@@ -1749,7 +1808,7 @@ class DiscoveryService:
             lead['research_sources']=candidate['sources'][:40]
             lead['facts']=[f for f in lead['facts'] if f['verified'] or f.get('origin')!='automatic_search']
             existing={(f['field'],normalize(f['value']),f['source']) for f in lead['facts']}
-            for fact in candidate['facts']:
+            for fact in candidate['facts']+extra_facts(candidate):
                 key=(fact['field'],normalize(fact['value']),fact['source'])
                 if key not in existing:
                     lead['facts'].append({**fact,'id':secrets.token_hex(6),'at':timestamp(),'verified':False,'origin':'automatic_search'})
@@ -1767,6 +1826,21 @@ class DiscoveryService:
                     current_job_id=job['id'], site_expires_at=snapshot['expires_at'], researched_at=snapshot['at'], status='completed')
             for key in ('details','evidence','page_notes','pages_read','coverage','site_checks','registry','domain_checks','commercial','site_quality','instagram'):
                 if key in candidate:lead['discovery'][key]=candidate[key]
+            references=list(lead.get('visual_references') or [])
+            known={item.get('url') for item in references if isinstance(item,dict)}
+            for detail in candidate.get('details',[]):
+                if len(references)>=12:break
+                if not isinstance(detail,dict) or detail.get('kind')!='image' or not detail.get('image_url'):
+                    continue
+                image_url=public_link(detail['image_url'])
+                source_url=public_link(detail.get('source_url') or detail.get('source') or '')
+                if not image_url or urlparse(image_url).scheme!='https' or not source_url or image_url in known:
+                    continue
+                references.append({'url':image_url,'source_url':source_url,
+                                   'alt':str(detail.get('alt') or '')[:150],
+                                   'kind':'logo' if detail.get('role')=='logo' else 'photo'})
+                known.add(image_url)
+            if references:lead['visual_references']=references
             self.store_lead(db,lead)
             candidate['lead_id']=lead['id']
             self.event(db,lead['id'],f"{lead['name']}: pesquisa automática registrada; conferir sugestões")

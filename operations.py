@@ -13,7 +13,107 @@ import sqlite3
 import stat
 import threading
 import time
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
+
+
+# ponytail: fixed 15-minute delay threshold; tune from observed research durations if it proves noisy.
+_HEALTH_DELAY_SECONDS = 15 * 60
+
+
+def _health_datetime(value):
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace('Z', '+00:00'))
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _age_seconds(record, fields, instant):
+    for field in fields:
+        then = _health_datetime(record.get(field))
+        if then is not None:
+            return max(0, int((instant - then).total_seconds()))
+    return None
+
+
+def _task_cause(task):
+    text = str(task.get('error') or '').casefold()
+    if task.get('status') == 'reconcile' or any(word in text for word in ('provedor', 'integração', 'integracao', 'execução interrompida')):
+        return 'revisão', 'Confira a execução e o provedor antes de repetir.'
+    if any(word in text for word in ('configura', 'desativad', 'habilita', 'https público', 'https publico', 'oferta aprovada', 'vitrine_live')):
+        return 'configuração', 'Revise as configurações necessárias para esta tarefa.'
+    if any(word in text for word in ('conteúdo', 'conteudo', 'dados', 'telefone', 'qualific', 'versão', 'versao', 'pedido')):
+        return 'dados', 'Revise os dados e a aprovação associados à tarefa.'
+    return 'erro', 'Revise a tarefa e decida se ela pode ser retomada.'
+
+
+def operational_health(tasks, jobs, orders, now=None):
+    """Summarize actionable workflow delays without inferring worker health."""
+    instant = _health_datetime(now) if now is not None else datetime.now(timezone.utc)
+    if instant is None:
+        raise ValueError('now must be an ISO timestamp or datetime')
+    tasks = tasks if isinstance(tasks, (list, tuple)) else ()
+    jobs = jobs if isinstance(jobs, (list, tuple)) else ()
+    orders = orders if isinstance(orders, (list, tuple)) else ()
+    items = []
+
+    for task in tasks:
+        if not isinstance(task, dict) or task.get('status') not in ('blocked', 'failed', 'reconcile'):
+            continue
+        cause, action = _task_cause(task)
+        item = {'type': 'task', 'status': task['status'], 'kind': str(task.get('kind') or 'task'),
+                'age_seconds': _age_seconds(task, ('created_at', 'due_at'), instant),
+                'next_action': action, 'error': cause}
+        if task.get('id') is not None:
+            item['id'] = str(task['id'])
+        if task.get('lead_id') is not None:
+            item['lead_id'] = str(task['lead_id'])
+        items.append(item)
+
+    for job in jobs:
+        if not isinstance(job, dict) or job.get('status') not in ('queued', 'running'):
+            continue
+        phase = str(job.get('phase') or '').casefold()
+        if job.get('status') == 'queued' and ('pausada para continuar' in phase or 'aguardando retomada' in phase):
+            continue
+        age = _age_seconds(job, ('queued_at', 'created_at'), instant)
+        lease = _health_datetime(job.get('lease_until'))
+        expired_lease = job.get('status') == 'running' and lease is not None and lease <= instant
+        delayed = (job.get('status') == 'queued' and age is not None and age >= _HEALTH_DELAY_SECONDS) or expired_lease
+        if job.get('status') == 'running' and lease is None and age is not None and age >= _HEALTH_DELAY_SECONDS:
+            delayed = True
+        if not delayed:
+            continue
+        item = {'type': 'research', 'status': job['status'], 'kind': 'research', 'age_seconds': age,
+                'next_action': 'Confira o andamento e o histórico da pesquisa; a idade não confirma falha do worker.'}
+        if job.get('id') is not None:
+            item['id'] = str(job['id'])
+        items.append(item)
+
+    for order in orders:
+        if not isinstance(order, dict) or order.get('status') != 'paid':
+            continue
+        item = {'type': 'order', 'status': 'paid', 'kind': 'delivery',
+                'age_seconds': _age_seconds(order, ('paid_at', 'at'), instant),
+                'next_action': 'Confira a tarefa de publicação e conclua a entrega.'}
+        if order.get('id') is not None:
+            item['id'] = str(order['id'])
+        if order.get('lead_id') is not None:
+            item['lead_id'] = str(order['lead_id'])
+        items.append(item)
+
+    counts = {'tasks': sum(item['type'] == 'task' for item in items),
+              'jobs': sum(item['type'] == 'research' for item in items),
+              'orders': sum(item['type'] == 'order' for item in items), 'actionable': len(items)}
+    return {'status': 'attention' if items else 'ok', 'counts': counts, 'items': items}
 
 
 def _same_file(source, target):

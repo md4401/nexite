@@ -11,7 +11,7 @@ const reports = path.join(root, 'reports');
 fs.mkdirSync(reports, {recursive:true});
 const dbFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'vitrine-browser-'));
 const server = spawn(process.env.VITRINE_PYTHON || 'python', [process.env.VITRINE_SERVER_SCRIPT || 'server.py','--port','0'], {
-  cwd:root, env:{...process.env, VITRINE_DB:path.join(dbFolder,'audit.sqlite3'), NEXITE_DATABASE_URL:'', DATABASE_URL:'', VITRINE_LIVE:'0', VITRINE_OPERATOR_PASSWORD:'', VITRINE_PUBLIC_BASE:'', GOOGLE_MAPS_API_KEY:''}, windowsHide:true,
+  cwd:root, env:{...process.env, VITRINE_DB:path.join(dbFolder,'audit.sqlite3'), NEXITE_DATABASE_URL:'', DATABASE_URL:'', VITRINE_LIVE:'0', VITRINE_OPERATOR_PASSWORD:'', VITRINE_WHATSAPP_NUMBER:'',WHATSAPP_ACCESS_TOKEN:'',MERCADOPAGO_ACCESS_TOKEN:'',BLOB_READ_WRITE_TOKEN:'',VERCEL:'',NEXITE_SERVERLESS:'',VITRINE_PUBLIC_BASE:'', GOOGLE_MAPS_API_KEY:''}, windowsHide:true,
 });
 const report = {mode:'isolated-test-database', checks:[], screenshots:[], errors:[], viewports:[]};
 let browser;
@@ -100,7 +100,7 @@ async function screenshot(page,name) {
   await screenshot(preview,'site-desktop.png');
   await preview.setViewportSize({width:390,height:844});
   await noOverflow(preview,'mobile generated preview');
-  await preview.getByRole('link',{name:'Serviços ↗'}).click();
+  await preview.getByRole('link',{name:'Serviços',exact:true}).click();
   await screenshot(preview,'site-mobile.png');
   checked('Generated preview uses confirmed facts, works on mobile, and has noindex');
   await preview.close();

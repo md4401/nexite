@@ -1,6 +1,14 @@
 # Estado da implementação — revisão local de 8 de outubro de 2026
 
-Esta revisão confere arquivos e testes locais; dados e estados remotos citados são registros históricos, sem nova homologação de produção. O kit visual de cores/fotos continua apenas planejado em `PLANO-PREVIAS-VISUAIS.md`.
+Esta revisão confere arquivos e testes locais; dados e estados remotos citados são registros históricos, sem nova homologação de produção. O kit visual básico está implementado localmente; a infraestrutura privada de imagens na nuvem e o piloto visual continuam pendentes.
+
+## Incremento local de prévias visuais e saúde operacional — 8 de outubro de 2026
+
+- A pesquisa registra até 12 referências públicas únicas por cadastro, com URL, origem, descrição e tipo sugerido, apenas após aceitar a página da unidade. Não baixa imagens nem confirma direito de uso.
+- O painel aceita até 12 imagens candidatas JPEG/PNG/WebP estáticas (3 MB e 20 milhões de pixels por arquivo enviado), reencodadas em WebP de até 1920 px no lado maior, sem metadados e com hash. A seleção ativa soma no máximo 3,5 MB de arquivos otimizados, além de exigir evidência de identidade, autorização e texto alternativo: um logo e até seis fotos, contando a capa, que precisa de 800 × 450 px. A paleta sugerida só entra no site após confirmação.
+- Os três layouts usam imagens por ID, com fallback sem fotos; alterações do visual ativo incrementam a versão e limpam aprovação/proposta. Prévia e imagens exigem token válido e versão atual. O pedido congela HTML e manifesto; o site publicado e o ZIP usam os arquivos dessa versão.
+- Arquivos ficam em `data/assets/` no uso local; na nuvem o código exige `BLOB_READ_WRITE_TOKEN` para Blob privado e deixa o upload indisponível sem ele. Não houve provisionamento nem teste da infraestrutura Blob nesta revisão. Upload do cliente pelo portal, recorte manual, seleção automática, SEO avançado e backup de imagens ainda faltam.
+- Falhas repetidas da metabusca usam espera compartilhada de 5/10/20/30 segundos. O painel apresenta tarefas, pesquisas atrasadas e entregas pendentes com próxima ação. Passaram 209 testes de backend e 67 verificações de navegador, incluindo os três layouts com imagens sintéticas em computador/celular; evidências e limites em [VALIDACAO.md](VALIDACAO.md). Não houve validação em produção.
 
 ## Pesquisa e painel após uso de ponta a ponta — 8 de outubro de 2026
 
@@ -10,7 +18,7 @@ Esta revisão confere arquivos e testes locais; dados e estados remotos citados 
 - **Confiabilidade:** domínios `.br` consultados pelo CNPJ (estabelecimento e matriz), sinal de atividade exigido para registros do cadastro, guias fora da lista reconhecidos.
 - **Painel:** uma regra só para "sem site" no botão e na fila; confirmação em lote por rua e número; validação manual de pedido do formulário enquanto o WhatsApp não está ligado; conferência de presença digital em um clique, que alimenta a medida de acerto; lista de oportunidades ordenada pelos sinais.
 - **Cópia do banco:** o workflow `backup.yml` exporta todas as tabelas em JSON toda semana como artefato privado por 30 dias, com a URL do banco guardada como segredo do repositório.
-- **Continua fora:** prévia e formulário público seguem restritos a barbearias; o site gerado não usa fotos, mapa nem botão de agendamento (`PLANO-PREVIAS-VISUAIS.md`); busca paga, leitura por modelo e API do Instagram dependem de chaves.
+- **Continua fora naquele registro:** prévia e formulário público restritos a barbearias; busca paga, leitura por modelo e API do Instagram dependem de chaves. O incremento visual local posterior está descrito acima; mapa e botão externo de agendamento não foram acrescentados.
 
 ## Revisão dos arquivos e regressões — 8 de outubro de 2026
 

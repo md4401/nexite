@@ -1,0 +1,53 @@
+{
+  "mode": "isolated-visual-fixture",
+  "checks": [
+    "Large synthetic logo, 1000×600 cover, and two gallery photos upload and decode; upload preserves approval",
+    "Palette suggestion is applied for review and stays unconfirmed",
+    "Visual selection and confirmed palette save; selection invalidates the prior approval",
+    "1440px classic preview: no overflow",
+    "390px classic preview: no overflow",
+    "classic preview renders logo, cover, gallery, confirmed-phone CTA, and keeps focal content in frame",
+    "1440px editorial preview: no overflow",
+    "390px editorial preview: no overflow",
+    "editorial preview renders logo, cover, gallery, confirmed-phone CTA, and keeps focal content in frame",
+    "1440px minimal preview: no overflow",
+    "390px minimal preview: no overflow",
+    "minimal preview renders logo, cover, gallery, confirmed-phone CTA, and keeps focal content in frame",
+    "Approved site ZIP contains the uploaded image asset",
+    "1440px visual identity dialog: no overflow",
+    "390px visual identity dialog: no overflow"
+  ],
+  "screenshots": [
+    "visual-classic-desktop.png",
+    "visual-classic-mobile.png",
+    "visual-editorial-desktop.png",
+    "visual-editorial-mobile.png",
+    "visual-minimal-desktop.png",
+    "visual-minimal-mobile.png",
+    "visual-identity-desktop.png",
+    "visual-identity-mobile.png"
+  ],
+  "errors": [],
+  "viewports": [
+    {
+      "layout": "classic",
+      "width": 390,
+      "height": 844
+    },
+    {
+      "layout": "editorial",
+      "width": 390,
+      "height": 844
+    },
+    {
+      "layout": "minimal",
+      "width": 390,
+      "height": 844
+    },
+    {
+      "width": 390,
+      "height": 844
+    }
+  ],
+  "passed": true
+}

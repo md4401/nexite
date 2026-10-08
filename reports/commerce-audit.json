@@ -5,7 +5,7 @@
     "1440px proposals and simulation report: no horizontal overflow",
     "Automation settings validate the message limit and save without enabling automation or approving the offer",
     "390px proposals and simulation report: no horizontal overflow",
-    "Public intake creates a private customer portal with unverified facts and no configured WhatsApp channel",
+    "Public intake creates a private portal with unverified facts and assisted verification when WhatsApp is not configured",
     "Detail modal saves the selected layout and queues the opportunity",
     "390px detail modal and commerce controls: no horizontal overflow"
   ],
@@ -31,6 +31,6 @@
     "Entrega simulada gerada",
     "Dados isolados"
   ],
-  "intakeOrigin": "http://localhost:60050",
+  "intakeOrigin": "http://localhost:56078",
   "passed": true
 }

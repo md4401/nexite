@@ -1,6 +1,13 @@
 # Validação da implementação
 
-## Revisão dos arquivos — 8 de outubro de 2026
+## Kit visual e resiliência — 8 de outubro de 2026
+
+- **209 testes de backend passaram** em banco temporário, com provedores simulados: `test-output/unit-implementation.txt`. Cobrem processamento/limites de imagens, evidências de identidade e autorização, seleção por cadastro, invalidação de aprovação, arquivos ausentes/adulterados, manifesto imutável do pedido, imagens e hashes no ZIP, autenticação HTTP e isolamento de segredos do armazenamento. Os testes de saúde operacional foram reexecutados após acrescentar o vínculo com o cadastro.
+- **67 verificações de navegador passaram:** 31 do painel, 14 da pesquisa, 7 do comércio e 15 do kit visual. Relatórios em `reports/`, incluindo [visual-audit.json](../reports/visual-audit.json). Os três layouts foram verificados em 1440×1000 e 390×844, com logo grande, capa, galeria e telefone confirmados de fixtures sintéticas. Imagens carregaram, o ZIP incluiu WebP e os cenários não registraram transbordamento ou erros de página/console. Capturas em `test-output/visual-*.png`.
+- Corrigida uma expectativa antiga da auditoria comercial para acompanhar a confirmação assistida já existente quando o WhatsApp não está configurado. Os subprocessos das auditorias isolam as variáveis de serviços externos. Sintaxe Python/JavaScript, `git diff --check` e dependências Python sem conflitos.
+- Este incremento é **local**, sem deploy, envio, cobrança, alteração de credenciais ou banco remoto. Blob foi testado com substituto, sem provisionar serviço. Não comprova funcionamento de APIs/contas, cron remoto, direitos de uso de fotos reais ou conversão comercial. Upload do cliente pelo portal, recorte/reordenação manuais, seleção automática de fotos, backup de imagens e piloto real seguem pendentes.
+
+## Revisão anterior dos arquivos — 8 de outubro de 2026
 
 - **178 testes de backend passaram.** Incluem regressões para preços com precisão de centavos, identificação de unidades diferentes, falhas de provedores opcionais, saída estática restrita a `public/` e preservação de possíveis sites diante de timeout/DNS ou domínio com outro nome. Saída: `test-output/project-review-backend.txt`.
 - **52 verificações de navegador passaram:** 31 do painel, 14 da pesquisa e 7 do fluxo comercial, sem erros de página ou console. Relatórios: [painel](../reports/audit-report.json), [pesquisa](../reports/discovery-audit.json) e [comércio](../reports/commerce-audit.json). Resoluções: **1440×1000 e 390×844**, sem transbordamento horizontal nos cenários verificados.

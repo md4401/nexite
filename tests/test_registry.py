@@ -98,7 +98,9 @@ class RegistryTests(unittest.TestCase):
         with server.connect() as db:
             lead = server.get_lead(db, result['lead_id'])
         self.assertEqual(lead['discovery']['registry']['cnpj'], '11111111000101')
-        self.assertEqual({(f['field'], f['verified']) for f in lead['facts']}, {('name', False), ('address', False), ('phone', False)})
+        # The opening year and the profile found are suggested too: the site has a place for each once confirmed.
+        self.assertEqual({(f['field'], f['verified']) for f in lead['facts']},
+                         {('name', False), ('address', False), ('phone', False), ('since', False), ('facebook', False)})
         # The next batch moves on to a business that was not researched yet.
         self.assertEqual(self.research(neighborhood='Centro')['results'][0]['registry']['cnpj'], '22222222000102')
 

@@ -1,4 +1,4 @@
-"""Vitrine: local-first site sales workspace. Python standard library only."""
+"""Nexite: local-first site sales workspace."""
 from __future__ import annotations
 import argparse
 import base64
@@ -28,13 +28,17 @@ import providers
 import operations
 import research_schedule
 import database
+import asset_storage
+import brand_assets
 from envconfig import load_env, save_env_value
 
 ROOT = Path(__file__).resolve().parent
 load_env(ROOT / '.env')
 DB_PATH = Path(os.environ.get('VITRINE_DB', ROOT / 'data' / 'vitrine.sqlite3'))
 LOCK = threading.RLock()
-FIELDS = {'name': 'Nome', 'address': 'Endereço', 'hours': 'Horário', 'services': 'Serviço', 'phone': 'Telefone'}
+FIELDS = {'name': 'Nome', 'address': 'Endereço', 'hours': 'Horário', 'services': 'Serviço', 'phone': 'Telefone',
+          'price': 'Preço', 'about': 'Sobre o negócio', 'since': 'Ano de abertura', 'rating': 'Avaliação',
+          'whatsapp': 'WhatsApp', 'email': 'E-mail', 'booking': 'Agendamento', 'instagram': 'Instagram', 'facebook': 'Facebook'}
 DEFAULTS = {'city': 'Osasco', 'segment': 'Barbearias', 'auto_preview': False, 'price': 497, 'monthly': 79, 'preview_days': 7}
 CSRF_SECRET = (os.environ.get('VITRINE_SESSION_SECRET') or secrets.token_hex(32)).encode()
 RATE_LIMITER = operations.RateLimiter()
@@ -178,6 +182,7 @@ def make_preview(db, lead):
     issues = blockers(lead)
     if issues:
         raise ValueError('Antes de gerar: ' + '; '.join(issues) + '.')
+    asset_storage.files(media_root(), lead['id'], asset_storage.active(lead))
     cfg = settings(db)
     lead['preview'] = {'token': secrets.token_urlsafe(24), 'created_at': now(),
                        'expires_at': (datetime.now(timezone.utc) + timedelta(days=cfg['preview_days'])).isoformat(),
@@ -188,11 +193,20 @@ def make_preview(db, lead):
 
 
 DISCOVERY = discovery.DiscoveryService(connect, new_lead, store_lead, event, settings)
-COMMERCE = commerce.CommerceService(connect, get_lead, new_lead, store_lead, event, settings, make_preview, preview_current)
+
+
+def media_root():
+    return DB_PATH.parent / 'assets'
+
+
+COMMERCE = commerce.CommerceService(connect, get_lead, new_lead, store_lead, event, settings, make_preview, preview_current, media_root=media_root)
 
 # Keep exported previews as demonstrations; paid publication uses final=True separately.
 def render_preview(lead, standalone=False):
-    return site_factory.render_site(lead)
+    assets = asset_storage.active(lead)
+    asset_storage.files(media_root(), lead['id'], assets)
+    prefix = '/public/preview-assets/' + lead['preview']['token'] if assets and not standalone else None
+    return site_factory.render_site(lead, asset_urls=asset_storage.urls(assets, prefix))
 
 
 def csrf_token():
@@ -320,6 +334,34 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(401, {'error': 'Entre com o usuário e a senha da operação.'}, headers={'WWW-Authenticate': 'Basic realm="Nexite", charset="UTF-8"'})
         if path == '/comece':
             return self.reply(200, commerce.intake_page(csrf_token()), 'text/html; charset=utf-8')
+        media = re.fullmatch(r'/(api/visual|public/preview-assets)/([A-Za-z0-9_-]{16,80})/([a-f0-9]{24})', path)
+        published_media = re.fullmatch(r'/site/([A-Za-z0-9_-]{16,80})/assets/([a-f0-9]{24})', path)
+        if media or published_media:
+            try:
+                with connect() as db:
+                    if published_media:
+                        order = COMMERCE.published_order(db, published_media[1])
+                        if not order:
+                            raise ValueError('Site indisponível.')
+                        lead_id, assets, asset_id = order['lead_id'], order.get('asset_manifest', []), published_media[2]
+                    elif media[1] == 'api/visual':
+                        lead = get_lead(db, media[2])
+                        if lead['archived']:
+                            raise ValueError('Oportunidade arquivada.')
+                        lead_id, assets, asset_id = lead['id'], brand_assets.normalize_visual(lead.get('visual'))['assets'], media[3]
+                    else:
+                        lead = next((json.loads(row[0]) for row in db.execute('SELECT data FROM leads')
+                                     if secrets.compare_digest(str((json.loads(row[0]).get('preview') or {}).get('token', '')), media[2])), None)
+                        if not lead or lead['archived'] or not preview_current(lead):
+                            raise ValueError('Demonstração indisponível.')
+                        lead_id, assets, asset_id = lead['id'], asset_storage.active(lead), media[3]
+                    asset = next((item for item in assets if item['id'] == asset_id), None)
+                    if not asset:
+                        raise ValueError('Imagem indisponível.')
+                    content = asset_storage.read(media_root(), lead_id, asset)
+                return self.reply(200, content, 'image/webp')
+            except ValueError as exc:
+                return self.reply(404, {'error': str(exc)})
         if path.startswith('/cliente/'):
             try:
                 return self.reply(200, commerce.portal_page(COMMERCE, path.removeprefix('/cliente/')), 'text/html; charset=utf-8')
@@ -335,7 +377,8 @@ class Handler(BaseHTTPRequestHandler):
                     order = json.loads(row[0])
                     buf = io.BytesIO()
                     with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
-                        z.writestr('index.html', order['site_html'])
+                        z.writestr('index.html', order.get('site_zip_html') or order['site_html'])
+                        asset_storage.add_zip(z, media_root(), lead['id'], order.get('asset_manifest', []))
                         z.writestr('LEIA-ME.txt', 'Site aprovado e implantação com pagamento confirmado. Arquivo estático; domínio e hospedagem devem seguir o contrato da Nexite.\n')
                 return self.reply(200, buf.getvalue(), 'application/zip', {'Content-Disposition': 'attachment; filename="meu-site.zip"'})
             except ValueError as exc:
@@ -370,7 +413,9 @@ class Handler(BaseHTTPRequestHandler):
                       # The operator's own check of digital presence is the measure of how often "no site" was wrong.
                       'reviewed': len(checked), 'had_site': sum(lead['website_state'] == 'exists' for lead in checked)}
             commercial = COMMERCE.state()
+            commercial['health'] = operations.operational_health(commercial['tasks'], recent, commercial['orders'])
             return self.reply(200, {'leads': leads, 'settings': cfg, 'events': events, 'search':search_status, 'search_jobs':jobs, 'research_funnel': funnel, 'commerce': commercial,
+                'visual_storage': asset_storage.status(),
                 'integrations': {'discovery': search_status['available'], 'whatsapp': False, 'payment': False,
                                  'database': storage, 'hosting': discovery.cloud_mode() and not operations.verify_production_config('0.0.0.0')}})
         if path.startswith('/api/discovery/jobs/'):
@@ -388,7 +433,10 @@ class Handler(BaseHTTPRequestHandler):
                     if lead.get('preview') and secrets.compare_digest(lead['preview']['token'], token):
                         if lead['archived'] or not preview_current(lead):
                             return self.reply(410, '<h1>Esta demonstração expirou ou foi atualizada.</h1>', 'text/html; charset=utf-8')
-                        return self.reply(200, render_preview(lead), 'text/html; charset=utf-8')
+                        try:
+                            return self.reply(200, render_preview(lead), 'text/html; charset=utf-8')
+                        except ValueError as exc:
+                            return self.reply(409, {'error': str(exc)})
             return self.reply(404, {'error': 'Demonstração não encontrada.'})
         if path.startswith('/api/export/'):
             try:
@@ -399,6 +447,7 @@ class Handler(BaseHTTPRequestHandler):
                     buf = io.BytesIO()
                     with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
                         z.writestr('index.html', render_preview(lead, True))
+                        asset_storage.add_zip(z, media_root(), lead['id'], asset_storage.active(lead))
                         z.writestr('LEIA-ME.txt', 'Demonstração aprovada. Publicação e pagamento não executados por este aplicativo.\n')
                     return self.reply(200, buf.getvalue(), 'application/zip')
             except ValueError as e:
@@ -432,8 +481,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.deny_post(403, 'Identificação da requisição ausente.')
         try:
             size = int(self.headers.get('Content-Length', 0))
-            if size > 1_000_000:
-                raise ValueError('Arquivo acima do limite de 1 MB.')
+            limit = 4_300_000 if re.fullmatch(r'/api/leads/[a-f0-9]+/visual-upload', path) else 1_000_000
+            if not 0 < size <= limit:
+                raise ValueError('Requisição acima do limite permitido.')
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):
                 raise ValueError('Formato de dados inválido.')
@@ -664,7 +714,35 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError('Essa oportunidade foi atualizada. Reabra os detalhes antes de salvar.')
         if lead['archived'] and action != 'archive':
             raise ValueError('Restaure a oportunidade para fazer alterações.')
-        if action == 'edit':
+        if action == 'visual-upload':
+            asset_storage.upload(media_root(), lead, data)
+            event(db, lead['id'], f"{lead['name']}: imagem adicionada ao kit; seleção pendente")
+        elif action == 'visual-remove':
+            kit = brand_assets.normalize_visual(lead.get('visual'))
+            asset_id = data.get('asset_id')
+            if asset_id in {item['id'] for item in asset_storage.active(lead)}:
+                raise ValueError('Retire a imagem da seleção e salve antes de removê-la.')
+            if not any(item['id'] == asset_id for item in kit['assets']):
+                raise ValueError('Imagem não encontrada.')
+            kit['assets'] = [item for item in kit['assets'] if item['id'] != asset_id]
+            # Retain immutable files: an earlier paid order may still reference them.
+            lead['visual'] = kit
+            event(db, lead['id'], f"{lead['name']}: candidato visual removido")
+        elif action == 'visual':
+            before = brand_assets.normalize_visual(lead.get('visual'))
+            kit = brand_assets.normalize_visual(before | {key: data[key] for key in ('selection', 'palette') if key in data})
+            changed = asset_storage.signature(before) != asset_storage.signature(kit)
+            if changed and db.execute('SELECT id FROM commerce_orders WHERE lead_id=? LIMIT 1', (lead['id'],)).fetchone():
+                raise ValueError('Já existe um pedido. Solicite revisão antes de alterar o visual contratado.')
+            candidate = lead | {'visual': kit}
+            asset_storage.files(media_root(), lead['id'], asset_storage.active(candidate))
+            lead['visual'] = kit
+            if changed:
+                lead['content_version'] += 1
+                lead['approval'] = None
+                lead['proposal'] = None
+            event(db, lead['id'], f"{lead['name']}: kit visual salvo" + ('; nova aprovação necessária' if changed else ''))
+        elif action == 'edit':
             lead['phone'] = str(data.get('phone', lead['phone']))[:30]
             lead['notes'] = str(data.get('notes', lead['notes']))[:4000]
             state = data.get('website_state', lead['website_state'])
@@ -685,6 +763,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Informe o campo, o valor e uma fonte com pelo menos 8 caracteres.')
             if field == 'name' and value.casefold() != lead['name'].casefold():
                 raise ValueError('A fonte deve confirmar o nome cadastrado. Confira se é a mesma empresa.')
+            if field in site_factory.LINK_FIELDS:
+                site_factory.fact_link(field, value)
             lead['facts'].append({'id': secrets.token_hex(6), 'field': field, 'value': value, 'source': source, 'verified': bool(data.get('verified')), 'at': now()})
             lead['content_version'] += 1
             lead['approval'] = None
@@ -708,6 +788,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Informação não encontrada.')
             if fact['field'] == 'name' and fact['value'].casefold() != lead['name'].casefold():
                 raise ValueError('Confira se a fonte corresponde ao nome desse comércio.')
+            if fact['field'] in site_factory.LINK_FIELDS:
+                site_factory.fact_link(fact['field'], fact['value'])
             fact['verified'] = True
             fact['confirmed_at'] = now()
             rate_source(db, fact['source'], True)

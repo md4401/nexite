@@ -1,6 +1,10 @@
 # Plano de implementação — prévias e sites com identidade visual
 
-Data: 7 de outubro de 2026. Status: planejamento; recursos abaixo ainda não implementados. A análise foi feita no código local, sem novo teste em produção.
+Data: 7 de outubro de 2026. Atualização local: 8 de outubro de 2026. Status: implementação parcial; este plano preserva as decisões originais e as etapas pendentes. Não houve nova validação em produção.
+
+O incremento local já estrutura referências sem baixar imagens; oferece upload administrativo de até 12 candidatos por kit (JPEG/PNG/WebP estáticos, 3 MB e 20 milhões de pixels por arquivo enviado), WebP com lado de até 1920 px, hash e remoção de metadados. A seleção ativa soma até 3,5 MB após otimização, margem para o ZIP diante do [limite de resposta de 4,5 MB das Vercel Functions](https://vercel.com/docs/functions/limitations#request-body-size). A seleção exige evidência de identidade/autorização e texto alternativo; usa até seis fotos com capa mínima de 800 × 450 px e logo opcional. Paleta sugerida exige confirmação. Os três layouts mantêm fallback, a prévia protege as imagens por token/validade/versão, e o pedido congela HTML e manifesto para site e ZIP. Mudar o visual ativo exige nova aprovação.
+
+Arquivos ficam privados junto ao banco local ou no Vercel Blob privado quando `BLOB_READ_WRITE_TOKEN` estiver configurado; na nuvem sem token o upload fica indisponível. A loja Blob ainda não foi provisionada/validada. A auditoria visual local passou nos três layouts com imagens sintéticas, em computador/celular. Upload pelo cliente no portal, recorte/reordenação manuais, seleção automática, SEO avançado, backup de imagens e piloto com material real permanecem pendentes.
 
 ## Resultado esperado
 
@@ -115,4 +119,4 @@ O desenvolvimento local e os testes simulados podem avançar sem novas credencia
 - [Pillow: tratamento e limites de imagens](https://pillow.readthedocs.io/en/stable/reference/Image.html)
 - [Google Places: políticas de conteúdo e atribuição](https://developers.google.com/maps/documentation/places/web-service/policies)
 
-Nenhum código funcional, configuração de produção ou serviço externo foi alterado neste planejamento.
+O planejamento original não alterou serviços externos. O incremento descrito no topo foi implementado apenas no código local; nenhuma infraestrutura de produção foi alterada ou validada nesta atualização.

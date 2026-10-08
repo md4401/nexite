@@ -1,2 +1,4 @@
 ddgs==9.16.0
 psycopg[binary]==3.3.6
+Pillow==12.3.0
+vercel==0.11.6

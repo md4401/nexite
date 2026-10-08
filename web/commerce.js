@@ -33,6 +33,30 @@
     ? 'Modo ao vivo. Ações externas podem ocorrer quando a automação estiver ativa.'
     : 'Modo local. Nenhuma mensagem real será enviada.';
 
+  function operationalHealthDisclosure() {
+    const health = commerce().health;
+    if (!health || !Array.isArray(health.items)) return '';
+    const items = health.items;
+    const count = Number(health.counts?.actionable) || items.length;
+    const typeNames = {task:'Tarefa', research:'Pesquisa', order:'Entrega'};
+    const causeNames = {erro:'Erro', configuração:'Configuração', dados:'Dados', revisão:'Revisão'};
+    const ageLabel = seconds => {
+      if (!Number.isFinite(seconds)) return 'idade indisponível';
+      if (seconds < 60) return `há ${seconds}s`;
+      if (seconds < 3600) return `há ${Math.floor(seconds / 60)} min`;
+      return `há ${Math.floor(seconds / 3600)} h`;
+    };
+    return `<details class="commerce-disclosure">
+      <summary><span><strong>Pendências operacionais</strong><small>${count ? `${count} item${count === 1 ? '' : 's'} para conferir` : 'Nenhuma pendência acionável'}</small></span><span class="commerce-chevron" aria-hidden="true">⌄</span></summary>
+      <div class="commerce-content">${items.length ? `<ul class="commerce-records">${items.slice(0, 30).map(item => {
+        const kind=item.type==='task'?humanTask(item.kind):({research:'Pesquisa',delivery:'Entrega'}[item.kind]||safeText(item.kind||''));
+        const lead=item.type==='task'&&item.lead_id?leadById(item.lead_id):null;
+        const subject=lead?`<button class="text-button" type="button" data-action="detail" data-id="${safeText(item.lead_id)}">${safeText(lead.name||'Oportunidade')}</button>`:item.type==='task'?`#${safeText(String(item.id||'').slice(0,8))}`:'';
+        return `<li><span><strong>${safeText(typeNames[item.type] || 'Operação')} · ${kind}${subject?` · ${subject}`:''}</strong><small>${safeText(humanStatus(item.status))} · ${safeText(ageLabel(item.age_seconds))}${item.error ? ` · ${safeText(causeNames[item.error] || 'Erro')}` : ''}<br>${safeText(item.next_action || 'Confira o andamento.')}</small></span></li>`;
+      }).join('')}</ul>${items.length > 30 ? `<p class="field-help">Exibindo 30 de ${items.length} pendências.</p>` : ''}` : '<p class="field-help">Nenhuma pendência operacional.</p>'}</div>
+    </details>`;
+  }
+
   function automationDisclosure() {
     const data = commerce();
     const config = data.config || {};
@@ -62,6 +86,7 @@
         ${simulationHtml}
       </div>
     </details>
+    ${operationalHealthDisclosure()}
     <details class="commerce-disclosure">
       <summary><span><strong>Tarefas</strong><small>${tasks.length} ${tasks.length === 1 ? 'registro' : 'registros'}</small></span><span class="commerce-chevron" aria-hidden="true">⌄</span></summary>
       <div class="commerce-content">${tasks.length ? `<ul class="commerce-records">${tasks.slice(0, 30).map(task => `<li><span><strong>${humanTask(task.kind)}</strong><small>${task.lead_id ? safeText(leadById(task.lead_id)?.name || 'Oportunidade') : 'Tarefa da operação'}${task.error ? ` · ${safeText(task.error)}` : ''}</small></span><span class="tag ${task.status === 'failed' || task.status === 'blocked' ? 'research' : ''}">${humanStatus(task.status)}</span>${task.status==='blocked'?`<button class="button" type="button" data-commerce="retry" data-task-id="${safeText(task.id)}">Retomar</button>`:''}</li>`).join('')}</ul>${tasks.length > 30 ? `<p class="field-help">Exibindo 30 de ${tasks.length} tarefas.</p>` : ''}` : '<p class="field-help">Nenhuma tarefa registrada.</p>'}</div>
