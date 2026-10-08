@@ -31,6 +31,8 @@ A busca importa somente negócios com identidade compatível e nenhum site próp
 
 Os resultados têm quatro filtros: site confirmado, possível site, nenhum site identificado e inconclusivo. Cada cartão mostra motivo, confiança qualitativa, prioridade, próxima ação e detalhes de fonte/data/acesso. Possíveis sites e resultados inconclusivos não podem ser importados manualmente pela API. Pesquisas antigas preservam suas regras e são identificadas como históricas. Registros existentes são preservados. Ausência de site encontrado é uma conclusão das consultas, não comprovação absoluta de inexistência. Evidência vencida exige nova pesquisa antes da qualificação para prévia.
 
+Em pesquisas v2 concluídas, **Retomar inconclusivos** refaz somente os candidatos pendentes, preservando resultados e consultas bem-sucedidos. Verificações vencidas são refeitas. A retomada é uma ação manual e recebe um novo orçamento limitado; ela não cria tentativas automáticas infinitas.
+
 ## Google Maps direto
 
 O conector usa **Places API (New), Text Search**, com máscara de campos e paginação (até 3 páginas, no máximo 60 resultados da API por consulta). O endpoint local de detalhes consulta telefone, site, horário e avaliação sob demanda; esses campos podem gerar cobrança diferente no fornecedor. A chave pode ser configurada no campo de senha da tela Buscar negócios. Ela fica somente na memória do servidor até reiniciar e não retorna nas respostas da API local.

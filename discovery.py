@@ -619,7 +619,7 @@ def enrich_public(candidate, city, page_limit, stop, checkpoint=None):
                                     reference['access'] = 'read'
                                     reference['read_status'] = 'read'
                                     reference['page_identity_facts'] = page_identity_facts
-                            first_party = research_quality.source_kind(final) == 'web' and own_domain_candidate(candidate['name'], final)
+                            first_party = research_quality.source_kind(final, candidate['name']) == 'web' and own_domain_candidate(candidate['name'], final)
                             if first_party:
                                 supported = research_quality.identity_assessment(page_identity, city)['status'] == 'supported'
                                 candidate.setdefault('website_evidence', []).append({'url': final, 'source': final,
@@ -635,7 +635,7 @@ def enrich_public(candidate, city, page_limit, stop, checkpoint=None):
                             # Follow an external site only from a named profile/hub, never arbitrary tracking/redirect URLs.
                             own_site=not on_domain(host,SOCIAL+DIRECTORIES) and (own_domain_candidate(candidate['name'],link) or link in linked_sites)
                             if candidate.get('workflow_version') == 2:
-                                own_site = research_quality.source_kind(link) == 'web' and own_site
+                                own_site = research_quality.source_kind(link, candidate['name']) == 'web' and own_site
                                 if own_site:
                                     candidate.setdefault('website_evidence', []).append({'url': link, 'source': final,
                                         'kind': 'official_link' if link in linked_sites else 'domain_match', 'confirmed': False, 'at': timestamp()})
@@ -900,7 +900,52 @@ class DiscoveryService:
             if not service_status()['available']:
                 raise ValueError('Busca indisponível. Inicie pelo ambiente .venv.')
             job=self.read(job_id)
-            if job['status'] not in ('cancelled','interrupted','failed'):
+            retry_completed = job.get('workflow_version') == 2 and job.get('status') in ('completed', 'empty')
+            if retry_completed:
+                unresolved = [r for r in job.get('results', [])
+                              if isinstance(r, dict) and (r.get('site_filter') or {}).get('status') == 'unresolved']
+                if not unresolved:
+                    raise ValueError('Esta pesquisa não tem resultados inconclusivos para retomar.')
+                candidates = []
+                for result in unresolved:
+                    candidate = json.loads(json.dumps(result, ensure_ascii=False))
+                    researched_at = candidate.get('researched_at') or job.get('created_at')
+                    try:
+                        evidence_at = datetime.fromisoformat(str(researched_at).replace('Z', '+00:00'))
+                        if evidence_at.tzinfo is None: evidence_at = evidence_at.replace(tzinfo=timezone.utc)
+                        stale = datetime.now(timezone.utc) - evidence_at.astimezone(timezone.utc) > research_efficiency.SNAPSHOT_TTL
+                    except (TypeError, ValueError, OverflowError):
+                        stale = True
+                    failures = [c for c in candidate.get('site_checks', [])
+                                if isinstance(c, dict) and c.get('status') == 'unavailable']
+                    candidate['site_checks'] = ([] if stale else [c for c in candidate.get('site_checks', [])
+                                                if not isinstance(c, dict) or c.get('status') != 'unavailable'])
+                    if stale:
+                        candidate['website_evidence'] = []
+                        candidate['website_check_complete'] = False
+                        for source in candidate.get('sources', []):
+                            if source.get('access') == 'read':
+                                source['access'] = 'indexed'
+                                source.pop('page_identity_facts', None)
+                    failed_purposes = {c.get('purpose') for c in failures}
+                    candidate['stage'] = ('identity' if stale or 'identity' in failed_purposes or (candidate.get('identity') or {}).get('status') != 'supported' else
+                                          'site' if 'site' in failed_purposes else
+                                          'read' if 'read' in failed_purposes else 'site')
+                    if candidate['stage'] == 'identity': candidate.pop('identity', None)
+                    candidate.pop('site_verdict', None)
+                    site_checks = [c for c in candidate['site_checks'] if c.get('purpose') == 'site']
+                    candidate['website_check_complete'] = (len(site_checks) == 2 * job.get('search_pages', 1)
+                        and all(c.get('status') == 'completed' for c in site_checks))
+                    if stale or candidate['stage'] == 'read':
+                        for key in ('_page_queue_initialized', '_page_queue', '_visited_pages'):
+                            candidate.pop(key, None)
+                    if stale: candidate['researched_at'] = timestamp()
+                    candidates.append(candidate)
+                job['retry_candidates'] = candidates
+                job['retry_mode'] = True
+                job['blocked_sources'] = {}
+                job.pop('active_candidate', None)
+            elif job['status'] not in ('cancelled','interrupted','failed'):
                 raise ValueError('Retome apenas pesquisas canceladas, interrompidas ou com falha.')
             if job_id in RUNNING and not RUNNING[job_id].is_set():
                 raise ValueError('Aguarde a consulta em andamento terminar antes de retomar.')
@@ -975,9 +1020,11 @@ class DiscoveryService:
             try:
                 if stop.wait(delay):
                     job['queries'] -= 1
+                    if attempt: job['retries'] -= 1
                     return [],None
             except CloudDeadlineExceeded:
                 job['queries'] -= 1
+                if attempt: job['retries'] -= 1
                 raise
             started = time.monotonic()
             try:
@@ -1033,6 +1080,19 @@ class DiscoveryService:
 
     def _v2_candidate(self, candidate, job, stop):
         candidate.update(workflow_version=2, city=job['city'], force_refresh=job.get('force_refresh', False))
+        if candidate.get('stage') and not candidate.get('reused'):
+            try:
+                at = datetime.fromisoformat(candidate.get('researched_at') or job['created_at'])
+                stale = datetime.now(timezone.utc) - at.astimezone(timezone.utc) > research_efficiency.SNAPSHOT_TTL
+            except (TypeError, ValueError):
+                stale = True
+            if stale:
+                for key in ('stage', 'identity', 'site_verdict', 'site_expires_at', '_page_queue_initialized', '_page_queue', '_visited_pages'):
+                    candidate.pop(key, None)
+                candidate.update(site_checks=[], website_evidence=[], website_check_complete=False, researched_at=timestamp())
+                for source in candidate['sources']:
+                    source['access'] = 'indexed'
+                    source.pop('page_identity_facts', None)
         candidate.setdefault('facts', suggested_facts(candidate['name'], candidate['sources'], job['city']))
         candidate.setdefault('website_candidates', [])
         candidate.setdefault('website_evidence', [])
@@ -1144,7 +1204,9 @@ class DiscoveryService:
                     if modern:
                         job['maps_checked'] = True
                         self.progress(job, stop)
-            if job.get('candidates'):
+            if modern and job.get('retry_mode'):
+                candidates=list(job.get('retry_candidates', []))
+            elif job.get('candidates'):
                 candidates=job['candidates']
             elif job['lead_id']:
                 candidates=[{'name':job['seed_name'],'sources':[]}]
@@ -1209,13 +1271,14 @@ class DiscoveryService:
                 job['warnings'].append('Nenhum negócio com identidade e cidade compatíveis foi encontrado. Tente um bairro ou outra consulta.')
             for index,seed_candidate in enumerate(candidates):
                 seed_key = seed_candidate.get('_seed_key') or (clean_url(seed_candidate['sources'][0]['url']) if seed_candidate['sources'] else seed_candidate['name'])
-                if any((r.get('_seed_key') == seed_key if modern else normalize(r['name'])==normalize(seed_candidate['name'])) for r in job['results']):continue
+                if not job.get('retry_mode') and any((r.get('_seed_key') == seed_key if modern else normalize(r['name'])==normalize(seed_candidate['name'])) for r in job['results']):continue
                 active=job.get('active_candidate') if modern or isinstance(stop,CloudStop) else None
                 if active and (active.get('_seed_key') == seed_key if modern else normalize(active.get('name',''))==normalize(seed_candidate['name'])):
                     candidate=active
                 else:
                     candidate=dict(seed_candidate)
-                    candidate['site_checks']=[]
+                    if modern: candidate.setdefault('site_checks', [])
+                    else: candidate['site_checks']=[]
                 if modern: candidate['_seed_key'] = seed_key
                 if isinstance(stop,CloudStop):
                     job['active_candidate']=candidate
@@ -1228,7 +1291,18 @@ class DiscoveryService:
                         {'name': p.get('displayName', {}).get('text', ''), 'city': job['city'], 'address': p.get('formattedAddress', '')}, job['city']) == 'same']
                     if len(matches) == 1: candidate['place_id'] = matches[0].get('id', '')
                     if not self._v2_candidate(candidate, job, stop): return
-                    job['results'].append(candidate)
+                    if job.get('retry_mode'):
+                        replaced = False
+                        for result_index, result in enumerate(job['results']):
+                            if result.get('_seed_key') == seed_key:
+                                job['results'][result_index] = candidate
+                                replaced = True
+                                break
+                        if not replaced: job['results'].append(candidate)
+                        job['retry_candidates'] = [c for c in job.get('retry_candidates', [])
+                                                   if c.get('_seed_key') != seed_key]
+                    else:
+                        job['results'].append(candidate)
                     job['pages_read'] = sum(r.get('pages_read', 0) for r in job['results'])
                     job.pop('active_candidate', None)
                     if not self.progress(job, stop): return
@@ -1327,6 +1401,9 @@ class DiscoveryService:
                     job.pop('active_candidate',None)
                     self.progress(job,stop)
             status='completed' if candidates else 'empty'
+            if job.get('retry_mode'):
+                job.pop('retry_mode', None)
+                job.pop('retry_candidates', None)
             if self.progress(job,stop,status=status,progress=100,phase=f"Pesquisa concluída: {len(job['results'])} negócios",ended_at=timestamp()):
                 with self.connect() as db:
                     self.event(db,None,f"Busca concluída: {len(job['results'])} negócios, {job['added']} novos cadastros")
@@ -1387,7 +1464,19 @@ class DiscoveryService:
             self.event(db,lead['id'],f"{lead['name']}: pesquisa automática registrada; conferir sugestões")
             if checkpoint:
                 # Save the completed result in the same transaction as its lead, including on server failure.
-                results=job['results']+[candidate]
+                results = list(job['results'])
+                replaced = False
+                if job.get('retry_mode'):
+                    for result_index, result in enumerate(results):
+                        if result.get('_seed_key') == candidate.get('_seed_key'):
+                            results[result_index] = candidate
+                            replaced = True
+                            break
+                if not replaced: results.append(candidate)
+                if job.get('retry_mode'):
+                    job['results'] = results
+                    job['retry_candidates'] = [item for item in job.get('retry_candidates', [])
+                                               if item.get('_seed_key') != candidate.get('_seed_key')]
                 self.save(db,{**job,'results':results,'pages_read':sum(r.get('pages_read',0) for r in results)})
 
     def import_result(self, job_id, index):

@@ -3,6 +3,7 @@ import json
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,12 +18,12 @@ PROFILE = 'https://instagram.com/farolteste/'
 ADDRESS = 'Rua Exemplo, 123'
 
 
-def source(url=PROFILE, at='2026-10-01T12:00:00+00:00'):
-    return {'title': NAME + ' em Osasco', 'url': url,
+def source(url=PROFILE, at='2026-10-01T12:00:00+00:00', name=NAME):
+    return {'title': name + ' em Osasco', 'url': url,
             'snippet': 'Barbearia em Osasco. ' + ADDRESS,
             'source': discovery.source_type(url), 'at': at,
             'access': 'read', 'page_identity_facts':
-            {'name': NAME, 'city': 'Osasco', 'address': ADDRESS}}
+            {'name': name, 'city': 'Osasco', 'address': ADDRESS}}
 
 
 class DiscoveryV2Tests(unittest.TestCase):
@@ -193,6 +194,63 @@ class DiscoveryV2Tests(unittest.TestCase):
         completed_queries = {(check['query'], check.get('page', 1)) for check in completed_checks}
         self.assertFalse(completed_queries.intersection(calls[before_resume:]))
         self.assertEqual(saved['results'][0]['identity']['status'], 'supported')
+
+    def test_old_interrupted_candidate_rechecks_expired_evidence(self):
+        job = self.job('old-interrupted', created_at=(datetime.now(timezone.utc) - timedelta(days=8)).isoformat())
+        seed = job['candidates'][0]
+        seed.update(stage='done', site_checks=[{'purpose':'site','query':'old','status':'completed'}],
+                    website_check_complete=True, site_verdict={'status':'no_site_found'},
+                    identity={'status':'supported'})
+        with patch('discovery.search', return_value=[]) as provider, patch('discovery.robots_allows', return_value=False):
+            self.service.run(job, threading.Event())
+        candidate = self.service.read(job['id'])['results'][0]
+        self.assertEqual(provider.call_count, 3)
+        self.assertEqual(candidate['site_filter']['status'], 'unresolved')
+        self.assertNotIn('old', [check['query'] for check in candidate['site_checks']])
+
+    def test_completed_job_retry_recovers_only_unresolved_candidate(self):
+        other = 'Barbearia Alpha teste'
+        job = self.job('recover', auto_import=True, candidates=[
+            {'name': other, 'sources': [source('https://instagram.com/barbeariaalpha/', name=other)]},
+            {'name': NAME, 'sources': [source()]},
+        ])
+        attempts = []
+        def flaky(query, limit=8, page=1):
+            attempts.append((query, page))
+            if NAME in query and 'site oficial' in query and sum(1 for q, _ in attempts if q == query) <= 2:
+                raise TimeoutError('temporary provider outage')
+            return []
+        with patch('discovery.search', side_effect=flaky), \
+             patch('discovery.robots_allows', return_value=False):
+            self.service.run(job, threading.Event())
+        completed = self.service.read(job['id'])
+        self.assertEqual(completed['status'], 'completed')
+        self.assertEqual(completed['added'], 1)
+        by_name = {result['name']: result for result in completed['results']}
+        self.assertEqual(by_name[other]['site_verdict']['status'], 'no_site_found')
+        self.assertEqual(by_name[NAME]['site_verdict']['status'], 'unresolved')
+        untouched = json.dumps(by_name[other], sort_keys=True)
+        successful = {(check['query'], check.get('page', 1))
+                      for check in by_name[NAME]['site_checks'] if check['status'] == 'completed'}
+        before_retry = len(attempts)
+        with patch('discovery.service_status', return_value={'available': True}), \
+             patch.object(self.service, 'ensure_worker'):
+            resumed = self.service.resume(job['id'])
+        self.assertEqual([candidate['name'] for candidate in resumed['retry_candidates']], [NAME])
+        with patch('discovery.search', side_effect=flaky), \
+             patch('discovery.robots_allows', return_value=False):
+            self.service.run(resumed, threading.Event())
+        recovered = self.service.read(job['id'])
+        results = {result['name']: result for result in recovered['results']}
+        self.assertEqual(len(recovered['results']), 2, repr([(r['name'], r.get('_seed_key')) for r in recovered['results']]))
+        self.assertEqual(recovered['added'], 2)
+        self.assertEqual(results[NAME]['site_verdict']['status'], 'no_site_found')
+        self.assertEqual(results[NAME]['site_filter']['eligible'], True)
+        self.assertEqual(json.dumps(results[other], sort_keys=True), untouched)
+        retried = attempts[before_retry:]
+        self.assertTrue(retried)
+        self.assertTrue(all(NAME in query for query, _ in retried))
+        self.assertFalse(successful.intersection(retried))
 
 
 if __name__ == '__main__':

@@ -14,7 +14,7 @@ _ADDRESS_WORDS = {"rua", "r", "avenida", "av", "alameda", "travessa", "estrada",
 _BOOKING = ("booksy.com", "appbarber.com.br", "fresha.com", "trinks.com")
 _SOCIAL = ("instagram.com", "facebook.com", "fb.com", "fb.me", "youtube.com", "tiktok.com",
            "linkedin.com", "pinterest.com", "x.com", "twitter.com")
-_HUBS = ("linktr.ee", "wa.me", "whatsapp.com", "beacons.ai", "bio.site", "carrd.co")
+_HUBS = ("linktr.ee", "wa.me", "whatsapp.com", "beacons.ai", "bio.site")
 _DIRECTORIES = (
     "solutudo.com.br",
     "cylex.com.br", "locaisdobrasil.com.br", "starofservice.com.br", "osascofacil.com.br",
@@ -82,6 +82,8 @@ def source_kind(url: str, title: str = "") -> str:
         return "booking"
     if any(host == item or host.endswith("." + item) for item in _HUBS):
         return "hub"
+    if not _is_directory(host) and _domain_matches(title, url):
+        return "web"
     path = urlsplit(url).path.lower()
     if (_is_directory(host) or host.startswith(("maps.", "search.")) or "/maps/" in path
             or re.search(r"/(?:empresas?|negocios?|estabelecimentos?|diretorios?|profiles?|profile|site)/", path)):
