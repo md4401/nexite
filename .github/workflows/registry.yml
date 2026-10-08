@@ -29,7 +29,8 @@ jobs:
           if git diff --cached --quiet -- 'datasets/*.csv'; then
             echo "No change in the extract."
           else
-            git -c user.name="nexite-registry" -c user.email="actions@users.noreply.github.com" commit -m "Refresh company registry extract"
+            # The host only deploys commits by the project owner; a bot author left the first extract undeployed.
+            git -c user.name="md4401" -c user.email="216957946+md4401@users.noreply.github.com" commit -m "Refresh company registry extract (automated)"
             # The build takes most of an hour; main may have moved meanwhile.
             git pull --rebase origin main
             git push
