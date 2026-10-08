@@ -910,6 +910,7 @@ class DiscoveryService:
                 for result in unresolved:
                     candidate = json.loads(json.dumps(result, ensure_ascii=False))
                     researched_at = candidate.get('researched_at') or job.get('created_at')
+                    candidate['researched_at'] = researched_at
                     try:
                         evidence_at = datetime.fromisoformat(str(researched_at).replace('Z', '+00:00'))
                         if evidence_at.tzinfo is None: evidence_at = evidence_at.replace(tzinfo=timezone.utc)
@@ -939,6 +940,8 @@ class DiscoveryService:
                     if stale or candidate['stage'] == 'read':
                         for key in ('_page_queue_initialized', '_page_queue', '_visited_pages'):
                             candidate.pop(key, None)
+                    if not stale:
+                        candidate['_visited_pages'] = list(dict.fromkeys(s['url'] for s in candidate.get('sources', []) if s.get('access') == 'read'))
                     if stale: candidate['researched_at'] = timestamp()
                     candidates.append(candidate)
                 job['retry_candidates'] = candidates
@@ -1093,6 +1096,7 @@ class DiscoveryService:
                 for source in candidate['sources']:
                     source['access'] = 'indexed'
                     source.pop('page_identity_facts', None)
+        candidate.setdefault('researched_at', timestamp())
         candidate.setdefault('facts', suggested_facts(candidate['name'], candidate['sources'], job['city']))
         candidate.setdefault('website_candidates', [])
         candidate.setdefault('website_evidence', [])
