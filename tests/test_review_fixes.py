@@ -224,13 +224,20 @@ class ReviewFixTests(unittest.TestCase):
     def test_form_takes_hours_and_role_and_a_repeat_submission_keeps_one_request(self):
         form = {'name': 'Barbearia Repetida', 'person': 'Cliente Teste', 'phone': '11 98888-7777', 'address': 'Rua de Teste, 100',
                 'services': 'Corte', 'hours': 'Terça a sábado, 9h às 19h', 'role': 'Gerente', 'consent': True, 'no_site': True}
-        first = server.COMMERCE.intake(dict(form))['path']
-        second = server.COMMERCE.intake({**form, 'name': ' barbearia  repetida ', 'role': 'Dono do mundo'})['path']
-        self.assertNotEqual(first, second)
+        server.COMMERCE.intake(dict(form))
+        # Sent again: no second registration and no link for whoever typed the name and the phone; the panel shows the request.
+        with self.assertRaisesRegex(ValueError, 'Já recebemos este pedido'):
+            server.COMMERCE.intake({**form, 'name': ' barbearia  repetida ', 'role': 'Dono do mundo'})
         with server.connect() as db:
             leads = [json.loads(row['data']) for row in db.execute('SELECT data FROM leads')]
-            self.assertEqual(db.execute('SELECT COUNT(DISTINCT lead_id), COUNT(*) FROM commerce_portals').fetchone()[:2], (1, 2))
+            self.assertEqual(db.execute('SELECT COUNT(DISTINCT lead_id), COUNT(*) FROM commerce_portals').fetchone()[:2], (1, 1))
         self.assertEqual(len(leads), 1)
+        self.assertTrue(leads[0]['intake']['resent_at'])
+        # The operator's new link answers it.
+        server.COMMERCE.portal(leads[0]['id'])
+        with server.connect() as db:
+            self.assertNotIn('resent_at', server.get_lead(db, leads[0]['id'])['intake'])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM commerce_portals').fetchone()[0], 2)
         self.assertEqual((leads[0]['intake']['role'], leads[0]['notes']), ('Gerente', 'Pedido pelo formulário por Cliente Teste (Gerente).'))
         self.assertIn(('hours', 'Terça a sábado, 9h às 19h', False), [(f['field'], f['value'], f['verified']) for f in leads[0]['facts']])
         # Another person's phone with the same shop name is still refused, as before.
@@ -244,11 +251,13 @@ class ReviewFixTests(unittest.TestCase):
     def test_street_titles_do_not_split_one_address_in_two(self):
         pairs = [('R. Profª José Azevedo Minhoto, 196 - Km 18', 'Rua Prof Jose Azevedo Minhoto 196 KM18'),
                  ('Avenida General Pedro Pinho, 832', 'Av Gen Pedro Pinho, 832 - Pestana'),
-                 ('Rua Doutor Mariano, 50', 'Rua Mariano, 50')]
+                 ('Rua Doutor Mariano, 50', 'R. Dra. Mariano, 50')]
         for first, second in pairs:
             with self.subTest(first=first):
                 self.assertEqual(research_quality._street_key(first), research_quality._street_key(second))
         self.assertNotEqual(research_quality._street_key('Rua General, 10'), research_quality._street_key('Rua Coronel, 10'))
+        # A street with the title and one without it can be two streets of the same city.
+        self.assertNotEqual(research_quality._street_key('Rua Padre João, 50'), research_quality._street_key('Rua João, 50'))
         self.assertNotEqual(research_quality._street_key('Rua Doutor Mariano, 50'), research_quality._street_key('Rua Doutor Mariano, 52'))
 
 

@@ -185,7 +185,8 @@ class CommerceHttpTests(unittest.TestCase):
         self.assertGreaterEqual(funnel.pop('registry_left'), 0)
         self.assertEqual([funnel.pop(key) for key in ('queries', 'pages', 'refused')], [0, 0, 0])
         self.assertRegex(funnel.pop('registry_month'), r'^(\d{4}-\d{2})?$')
-        self.assertEqual(funnel, {'researched': 0, 'identity': 0, 'eligible': 0, 'imported': 0, 'confirmed': 0, 'preview': 0, 'reviewed': 0, 'had_site': 0})
+        self.assertEqual(funnel, {'researched': 0, 'identity': 0, 'eligible': 0, 'imported': 0, 'confirmed': 0, 'preview': 0, 'reviewed': 0, 'had_site': 0,
+                                  'review_waiting': 0, 'review_limit': 10, 'sources_exhausted': False})
 
     def test_panel_can_advance_its_own_search_when_hosted(self):
         headers = {**self.admin_header(), 'Content-Type': 'application/json', 'X-Vitrine-Request': '1'}

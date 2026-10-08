@@ -129,6 +129,7 @@ def enriched(lead):
     result['preview_current'] = preview_current(lead)
     result['contact_allowed'] = bool(lead['consent']['allowed'] and not lead['archived'] and not lead['demo'])
     result['qualification'] = qualification.evaluate(lead)
+    result['awaiting_review'] = qualification.awaiting_review(lead)
     if lead['archived']:
         result['stage'] = 'archived'
     elif lead.get('proposal'):
@@ -439,6 +440,9 @@ class Handler(BaseHTTPRequestHandler):
                       'confirmed': sum(any(f['verified'] for f in lead['facts']) for lead in real), 'preview': sum(lead['preview_current'] for lead in real),
                       # The operator's own check of digital presence is the measure of how often "no site" was wrong.
                       'reviewed': len(checked), 'had_site': sum(lead['website_state'] == 'exists' for lead in checked),
+                      # Why the scheduled research may be standing still: a long review queue, or no starting source left.
+                      'review_waiting': sum(lead['awaiting_review'] for lead in real), 'review_limit': discovery.REVIEW_BACKLOG,
+                      'sources_exhausted': next((bool(job.get('sources_exhausted')) for job in recent if job.get('scheduled')), False),
                       # Registry businesses still to research; when it reaches zero the batches fall back to listings and word search.
                       'registry_month': registry.month(cfg['city'], cfg['segment']),
                       'registry_left': len(registry.seeds(cfg['city'], cfg['segment'], skip={n for n in (
@@ -670,7 +674,7 @@ class Handler(BaseHTTPRequestHandler):
                     lead['human_handoff'] = False
                 store_lead(db, lead)
                 event(db, lead['id'], 'Automação individual ' + ('pausada' if data['paused'] else 'retomada'))
-            return enriched(lead)
+            return listed(lead)
         if path == '/api/commerce/layout':
             if data.get('layout') not in ('classic', 'editorial', 'minimal'):
                 raise ValueError('Layout inválido.')
@@ -685,7 +689,7 @@ class Handler(BaseHTTPRequestHandler):
                     lead['proposal'] = None
                     store_lead(db, lead)
                     event(db, lead['id'], 'Layout alterado; demonstração e aprovação anteriores invalidadas')
-            return enriched(lead)
+            return listed(lead)
         raise ValueError('Ação comercial não encontrada.')
 
     def mutate(self, db, path, data):
@@ -875,7 +879,7 @@ class Handler(BaseHTTPRequestHandler):
                 return {'message': f"Olá! Sou o assistente da Nexite. Conforme sua autorização, a demonstração de site para {lead['name']} está pronta. Confira os dados e o visual: [link da demonstração]. A proposta é de R$ {cfg['price']:.2f} pela implantação e R$ {cfg['monthly']:.2f}/mês de manutenção. Se não quiser receber mensagens, avise por aqui.", 'sent': False}
             cfg = settings(db)
             if lead.get('proposal'):
-                return enriched(lead)
+                return listed(lead)
             lead['proposal'] = {'id': secrets.token_hex(6), 'price': cfg['price'], 'monthly': cfg['monthly'], 'created_at': now(), 'status': 'draft', 'content_version': lead['content_version']}
             event(db, lead['id'], f"{lead['name']}: proposta em rascunho (sem cobrança)")
         elif action == 'archive':
@@ -888,7 +892,7 @@ class Handler(BaseHTTPRequestHandler):
         if action in ('fact', 'remove-fact', 'confirm-fact', 'confirm-corroborated', 'confirm-menu', 'rename', 'edit') and settings(db)['auto_preview'] and not blockers(lead) and not preview_current(lead):
             make_preview(db, lead)
         store_lead(db, lead)
-        return enriched(lead)
+        return listed(lead)
 
 
 def main():

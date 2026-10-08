@@ -134,10 +134,12 @@ def _address_key(value: object, city: object) -> str:
     return " ".join(words)
 
 
-# Titles in street names are written in full, abbreviated or dropped depending on the source.
-_STREET_TITLES = {"prof", "profa", "professor", "professora", "dr", "dra", "doutor", "doutora", "gen", "general", "cel", "coronel",
-                  "cap", "capitao", "mal", "marechal", "eng", "engenheiro", "pres", "presidente", "sen", "senador", "dep", "deputado",
-                  "ver", "vereador", "pe", "padre", "dom"}
+# Titles in street names are written in full or abbreviated depending on the source; each spelling maps to one form.
+# A dropped title is not assumed: "Rua Padre João" and "Rua João" can be two streets.
+_STREET_TITLES = {spelling: forms[0] for forms in (
+    ("prof", "profa", "professor", "professora"), ("dr", "dra", "doutor", "doutora"), ("gen", "general"), ("cel", "coronel"),
+    ("cap", "capitao"), ("mal", "marechal"), ("eng", "engenheiro"), ("pres", "presidente"), ("sen", "senador"),
+    ("dep", "deputado"), ("ver", "vereador"), ("pe", "padre")) for spelling in forms}
 
 
 def _street_key(value: object) -> str:
@@ -145,8 +147,7 @@ def _street_key(value: object) -> str:
     words = _normalize(value).split()
     if words and words[0] in _ADDRESS_WORDS:
         words = words[1:]
-    titled = [word for word in words if word not in _STREET_TITLES]
-    words = titled if len(titled) > 1 else words
+    words = [_STREET_TITLES.get(word, word) for word in words]
     for index, word in enumerate(words):
         if index and word.isdigit() and len(word) <= 5:
             street = [w for w in words[:index] if w not in ("n", "no", "numero")]

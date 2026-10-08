@@ -56,6 +56,17 @@ def _generic_name(value):
             or name.startswith(('barbearias em osasco', 'barbearia em osasco', 'resultados para')))
 
 
+def in_pilot(segment):
+    """Whether previews and the sales flow exist for this segment: barbershops only, for now."""
+    return any(term in _normalize(segment) for term in ('barbearia', 'barber'))
+
+
+def awaiting_review(lead):
+    """A researched business the operator has not looked at: nobody checked its digital presence yet."""
+    return bool(lead.get('discovery') and not lead.get('demo') and not lead.get('archived') and not lead.get('preview')
+                and lead.get('website_state') == 'unknown' and in_pilot(lead.get('segment')))
+
+
 def _instant(value):
     if value is None:
         return datetime.now(timezone.utc)
@@ -102,7 +113,7 @@ def evaluate(lead, now=None):
         issues.append('Nome genérico ou insuficiente; confirme a identidade do comércio.')
     if not city or 'osasco' not in city:
         issues.append('Cidade fora do piloto: confirme que o comércio fica em Osasco.')
-    if not segment or not any(term in segment for term in ('barbearia', 'barber')):
+    if not in_pilot(segment):
         issues.append('Segmento fora do piloto de barbearias.')
 
     matching_name = any(_key('name', fact.get('value')) == _key('name', name)

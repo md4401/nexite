@@ -161,6 +161,8 @@ class CommerceService:
             if lead.get('demo') or lead.get('archived'):
                 raise ValueError('Use uma oportunidade real e ativa.')
             normalized = phone(lead.get('phone'))
+            if (lead.get('intake') or {}).pop('resent_at', None):
+                self.store_lead(db, lead)  # the new link answers the repeated form
             token = secrets.token_urlsafe(32)
             db.execute('INSERT INTO commerce_portals VALUES(?,?,?,?,NULL)',
                        (hashlib.sha256(token.encode()).hexdigest(), lead_id,
@@ -196,11 +198,15 @@ class CommerceService:
         role = data.get('role') if data.get('role') in ROLES else ''
         wanted = ' '.join(str(data.get('name', '')).split()).casefold()
         with self.connect() as db:
-            # Sending the form again used to end in "name already registered" and no link; the same request gets a fresh link.
+            # The same request sent again: no second registration, and no link handed to whoever typed a name and a phone.
             again = next((old for old in (json.loads(row[0]) for row in db.execute('SELECT data FROM leads'))
                           if old.get('intake') and not old.get('archived') and old['name'].casefold() == wanted and old.get('phone') == normalized), None)
         if again:
-            return self.portal(again['id'])
+            with self.connect() as db:
+                again['intake']['resent_at'] = now()
+                self.store_lead(db, again)
+                self.event(db, again['id'], 'Formulário reenviado pelo mesmo telefone; o cliente pode precisar de um novo link')
+            raise ValueError('Já recebemos este pedido. Use o link privado que você recebeu; se não o encontra mais, a equipe envia um novo para o telefone informado.')
         with self.connect() as db:
             lead = self.new_lead(db, {'name': data.get('name'), 'city': 'Osasco', 'segment': 'Barbearias', 'phone': normalized,
                                       'notes': f"Pedido pelo formulário por {person}" + (f" ({role})." if role else '.')})

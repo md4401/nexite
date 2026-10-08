@@ -73,10 +73,13 @@ class handler(server.Handler):
                 return self.reply(401, {'error': 'Agendador não autorizado.'})
             return self.reply(200, tick())
         if path == '/api/health' and method == 'GET':
+            import json
             with server.connect() as db:
-                db.execute('SELECT 1').fetchone()
+                row = db.execute('SELECT data FROM commerce_config WHERE id=1').fetchone()
+            # The time of the last worker cycle lets an outside check notice when the schedule stopped.
             return self.reply(200, {'ok': True, 'service': 'Nexite', 'database': 'postgres',
-                                    'version': os.environ.get('VERCEL_GIT_COMMIT_SHA', '')[:7]})
+                                    'version': os.environ.get('VERCEL_GIT_COMMIT_SHA', '')[:7],
+                                    'last_tick_at': json.loads(row[0]).get('last_tick_at') if row else None})
         return getattr(super(), 'do_' + method)()
 
     def do_GET(self):

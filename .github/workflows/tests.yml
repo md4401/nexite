@@ -19,3 +19,22 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests
+
+  # The panel in a real browser, on a throwaway local database.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save playwright@1.48.0 && npx playwright install --with-deps chromium
+      - run: node tests/audit.cjs
+      - run: node tests/discovery_audit.cjs
+      - run: node tests/commerce_audit.cjs

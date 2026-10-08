@@ -1,9 +1,10 @@
 name: Database backup
 
-# Weekly JSON export of every table, kept as a private workflow artifact for 30 days.
+# Daily JSON export of every table, kept as a private workflow artifact for 30 days. The database itself only
+# keeps 6 hours of history, so this copy is what limits how much can be lost.
 on:
   schedule:
-    - cron: '41 4 * * 1'
+    - cron: '41 4 * * *'
   workflow_dispatch:
 
 permissions:
@@ -29,3 +30,29 @@ jobs:
           path: backup
           retention-days: 30
           if-no-files-found: error
+
+  # A failed run of this workflow is e-mailed by GitHub: that is the alert when production stops answering
+  # or the worker stops running, since the hosting plan keeps one hour of logs.
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Production answers and the worker ran in the last 13 hours
+        run: |
+          python3 - <<'PY'
+          import json
+          import urllib.request
+          from datetime import datetime, timezone
+
+          with urllib.request.urlopen("https://agendaiclinica.com/api/health", timeout=60) as response:
+              data = json.load(response)
+          if data.get("ok") is not True:
+              raise SystemExit("Nexite production did not answer as healthy")
+          last = data.get("last_tick_at")
+          if not last:
+              raise SystemExit("Nexite worker has never run")
+          hours = (datetime.now(timezone.utc) - datetime.fromisoformat(last)).total_seconds() / 3600
+          print(f"version={data.get('version')} last_worker_cycle_hours_ago={hours:.1f}")
+          if hours > 13:
+              raise SystemExit("Nexite worker has not run for more than 13 hours")
+          PY
