@@ -1,6 +1,16 @@
-# Implementação — 6 de outubro de 2026
+# Estado atual da produção — 7 de outubro de 2026
 
-A base comercial foi implementada e testada localmente. **O sistema ainda não está validado para vender sozinho em produção.** Nenhuma mensagem real, cobrança ou venda foi executada nesta implementação. A operação ao vivo e a rotina automática permanecem desativadas.
+A aplicação está online na Vercel e conectada ao Neon `sparkling-lake-22429744`, branch `production`, usando a conexão pooled da role não proprietária `nexite_app`. O RLS com `FORCE` está ativo nas 14 tabelas. Foram migrados 14 leads; a primeira pesquisa concluída adicionou 2 e atualizou 1, totalizando 16. O SQLite local foi preservado.
+
+118 testes de backend locais e 30 testes de comércio no branch Neon temporário passaram. O branch temporário foi apagado; `production` e o branch preexistente `vercel-dev` continuam. A primeira execução manual do workflow horário `nexite-worker.yml` passou e uma retomada concluiu a pesquisa; a checagem final de conclusão do workflow segue pendente. O Cron Vercel continua como fallback diário.
+
+A pesquisa diária está habilitada. A primeira execução leu 7 páginas em 55 consultas e encontrou 5 candidatos: 3 elegíveis para revisão humana, 2 excluídos por site próprio encontrado ou possível. O limite salvou progresso parcial; o resultado não é exaustivo.
+
+O estado comercial permanece `live=false` e `offer_approved=false`. Não há credenciais WhatsApp ou Mercado Pago, não houve envio de mensagens nem movimentação de dinheiro. Os valores atuais do painel, R$ 497 de implantação e R$ 39 mensais, foram preservados e ainda precisam de aprovação do proprietário; os preços do guia de ativação são históricos e precisam de confirmação. Os testes de comércio usaram provedores simulados.
+
+## Implementação — 6 de outubro de 2026
+
+A base comercial foi implementada e testada localmente. **O sistema ainda não está validado para vender sozinho em produção.** Nenhuma mensagem real, cobrança ou venda foi executada nesta implementação. A operação comercial permanece desativada; a pesquisa automática está habilitada conforme o estado atual acima.
 
 ## Entregue nesta etapa
 
@@ -26,7 +36,7 @@ A chave do Maps que já estava configurada foi preservada no arquivo privado `.e
 1. **Oferta:** confirmar preço de implantação, mensalidade, escopo, revisões, domínio, suporte, cancelamento/reembolso, termos e orçamento. Os valores existentes do painel foram preservados; a oferta não foi aprovada automaticamente.
 2. **WhatsApp oficial:** disponibilizar conta/número, credenciais e configurações da Meta; registrar e testar o webhook; definir o canal de atendimento humano. O fluxo atual recebe clientes que iniciam a conversa. Campanhas que iniciam conversas por templates exigem implementação e aprovação próprias.
 3. **Pagamento:** disponibilizar conta/credenciais Mercado Pago, ID do recebedor e segredo do webhook; concluir os testes oficiais da conta e um pagamento controlado. O adaptador está implementado; a conta não foi homologada.
-4. **Infraestrutura:** escolher e autorizar servidor permanente, domínio da operação, HTTPS, disponibilidade e cópias externas. A aplicação local não fica acessível aos comerciantes pela internet.
+4. **Infraestrutura:** Vercel e Neon estão em produção. Domínios próprios por cliente, hospedagem externa de sites entregues e backups externos ainda precisam ser planejados.
 5. **Captação:** definir um canal autorizado para levar interessados ao formulário/WhatsApp. Uma lista de telefones encontrados na pesquisa não substitui autorização.
 6. **Piloto real:** autorizar os limites e a ativação da operação após as verificações de contas, dados e oferta; acompanhar as primeiras vendas e exceções. Essa validação comercial não pode ser substituída pela simulação.
 
@@ -34,9 +44,9 @@ Não é necessário enviar segredos na conversa. Os campos necessários estão e
 
 ## Desenvolvimento ainda pendente
 
-- Assinatura mensal, renovação, inadimplência e eventual emissão fiscal.
-- Templates para iniciar conversas fora da janela de atendimento, se esse canal for adotado.
-- Provisionamento automático de domínio/DNS e hospedagem externa de cada cliente.
+- Assinatura mensal, renovação, inadimplência, emissão fiscal e contabilização de revisões extras.
+- Templates aprovados para iniciar conversas fora da janela de atendimento, se esse canal for adotado.
+- Provisionamento automático de domínios próprios/DNS e hospedagem externa de cada cliente.
 - Atendimento livre por LLM e edição de design além dos layouts e correções implementados, se fizerem parte da oferta.
 - Retenção/exclusão de dados, observabilidade, custos por integração e recuperação ampliada para escala.
 - Homologação dos provedores e validação real de conversão, margem e estabilidade.

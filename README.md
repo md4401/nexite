@@ -1,6 +1,6 @@
 # Nexite — operação de venda de sites
 
-Piloto para **barbearias de Osasco sem site próprio identificado**. Interface em HTML/CSS/JavaScript; backend Python com SQLite para operação local e um adaptador PostgreSQL preparado para hospedagem no Neon. A pesquisa usa as dependências de `requirements.txt`; o restante usa a biblioteca padrão.
+Piloto para **barbearias de Osasco sem site próprio identificado**. Interface em HTML/CSS/JavaScript; backend Python com SQLite para operação local e PostgreSQL conectado ao Neon na versão online. A pesquisa usa as dependências de `requirements.txt`; o restante usa a biblioteca padrão.
 
 ## Iniciar
 
@@ -12,7 +12,7 @@ python -m venv .venv
 
 Abra http://127.0.0.1:8788 ou execute `Iniciar-Vitrine.cmd`. Os dados ficam em `data/vitrine.sqlite3`. A configuração privada opcional fica em `.env`, carregada sem executar comandos. Variáveis do processo têm prioridade. A chave do Maps cadastrada pelo painel passa a ser persistida nesse arquivo privado.
 
-**A operação em nuvem aguarda a migração e conexão ao projeto Neon já vinculado; vendas reais seguem desativadas.** O projeto Vercel está preparado, mas faltam banco/credenciais e configuração de produção. A fila local pode gerar prévias e registrar pendências; enviar mensagens e criar checkout exige habilitação explícita, oferta aprovada, credenciais e endereço público. Veja [NUVEM.md](NUVEM.md) para o estado da infraestrutura e [OPERACAO.md](OPERACAO.md) para ativação e backups. `.env`, banco de clientes e backups não fazem parte do ZIP de distribuição.
+**A produção está online na Vercel, conectada ao Neon; vendas reais seguem desativadas.** Há 16 leads no Neon após a migração e a primeira pesquisa; a cópia SQLite local foi preservada. Veja [NUVEM.md](NUVEM.md) para o estado da infraestrutura e [VALIDACAO.md](VALIDACAO.md) para os limites dos testes. A fila pode gerar prévias e registrar pendências; mensagens e checkout dependem de aprovação da oferta e credenciais reais. `.env`, banco de clientes e backups não fazem parte do ZIP de distribuição.
 
 ## Funcionalidades implementadas
 
@@ -21,7 +21,7 @@ Abra http://127.0.0.1:8788 ou execute `Iniciar-Vitrine.cmd`. Os dados ficam em `
 - Qualificação de identidade, unidade, cobertura, dados essenciais e conflitos; diagnósticos separados para geração comercial.
 - Três layouts responsivos (clássico, editorial e minimalista). Prévias privadas com validade e sem indexação. Conteúdo confirmado; nenhuma fotografia ou preço do comércio é inventado.
 - Fila comercial persistente, pausa global e individual, tarefas bloqueadas, retomada e conciliação de execuções incertas. A rotina identifica oportunidades qualificadas e aprovações atuais.
-- Pesquisa agendada configurável e limitada, inicialmente desativada. Não executa buscas recorrentes enquanto a rotina estiver pausada.
+- Pesquisa real agendada uma vez por dia está habilitada. A primeira execução concluiu 55 consultas, leu 7 páginas e registrou 5 candidatos (3 elegíveis para revisão e 2 excluídos por possível site próprio); o limite salvou progresso parcial para retomada. O worker do GitHub Actions roda de hora em hora, com o Cron diário da Vercel como fallback.
 - Página `/comece` para pedidos voluntários; portal privado por token com expiração. O formulário registra declarações pendentes. A mensagem iniciada pelo cliente no WhatsApp valida o telefone antes de confirmar os dados declarados e a autorização.
 - Aprovação vinculada à versão e aos valores apresentados. Correções de dados antes do pedido geram nova versão; pedidos existentes exigem conferência humana para alterações.
 - Assistente comercial determinístico para preço, manutenção, aprovação, pagamento, entrega e encaminhamento humano. Não utiliza LLM. Revogação por mensagem interrompe o contato. Janela de 24 horas, limites diário/global e por cliente.
@@ -46,15 +46,15 @@ Contatos encontrados na pesquisa não autorizam prospecção fria por WhatsApp. 
 
 | Área | Pendência |
 |---|---|
-| Operação comercial | Aprovar preços, escopo, manutenção, ajustes, suporte, termos e orçamento. |
-| WhatsApp | Configurar conta/número oficial, credenciais, webhook e validar o canal real; templates para iniciar conversas ainda não implementados. |
-| Pagamento | Configurar conta, recebedor e assinatura; validar pagamentos e estornos em ambiente do provedor antes do piloto real. |
-| Infraestrutura | Servidor permanente, HTTPS/proxy, domínio, armazenamento e backup externo. A entrega atual é servida por esta aplicação. |
-| Recorrência | Mensalidade informativa; assinatura, inadimplência e renovação automática ainda não implementadas. |
+| Operação comercial | Aprovar preço, escopo, manutenção, revisões, suporte, termos e orçamento. Os valores atuais do painel (R$ 497 de implantação e R$ 39 mensais) foram preservados, mas não aprovados; preços no guia de ativação são históricos e precisam de confirmação do proprietário. |
+| WhatsApp | Credenciais ausentes. Configurar conta/número oficial, webhook e validar o canal real; templates aprovados para iniciar conversas e contato fora da janela ainda não estão disponíveis. |
+| Pagamento | Credenciais Mercado Pago ausentes. Configurar recebedor e webhook e validar pagamentos/estornos reais antes do piloto. |
+| Infraestrutura | Produção Vercel + Neon está online. Domínios próprios por cliente, hospedagem externa, backup externo e contabilidade de cobrança por revisões adicionais ainda não estão implementados. |
+| Recorrência | A pesquisa automática diária está habilitada. Cobrança recorrente, inadimplência e renovação de mensalidade ainda não foram implementadas. |
 | Captação | Divulgar formulário/WhatsApp por canais autorizados; contatos pesquisados não recebem mensagens automaticamente. |
 | Escala | Provedor de busca mais robusto, orçamento por integração, retenção/exclusão de dados, observabilidade e recuperação operacional ampliada. |
 | IA e criação avançada | LLM, geração de imagens reais aprovadas, editor livre e registro automático de domínio exigem decisões e integrações adicionais. |
-| Validação real | Ainda faltam vendas reais e observação do piloto. Testes com provedores falsos não confirmam credenciais, aprovação de contas ou conversão comercial. |
+| Validação real | Não houve envio de mensagens nem movimentação de dinheiro. Testes com provedores simulados não confirmam credenciais, aprovação de contas ou conversão comercial. A primeira pesquisa terminou dentro do lote configurado; seus resultados exigem revisão humana. |
 
 ## Testar
 

@@ -1,5 +1,13 @@
 # Operação da Nexite
 
+## Instalação online atual
+
+A produção usa Vercel e Postgres no Neon. O endereço e as verificações estão em `NUVEM.md`; as pendências para vender estão em `GUIA-ATIVACAO.md`. O painel online exige usuário `admin` e a senha privada configurada na hospedagem. A cópia local dessa configuração está em `.env.vercel`, ignorado pelo Git; não distribua esse arquivo.
+
+A pesquisa online está habilitada com limite de cinco negócios a cada 24 horas. O workflow `.github/workflows/nexite-worker.yml` chama o worker a cada hora e também permite execução manual. O segredo `NEXITE_CRON_SECRET` do GitHub corresponde ao `CRON_SECRET` da Vercel; após uma rotação, atualize ambos. A chamada diária da Vercel é uma alternativa. Pesquisas longas salvam o progresso e continuam na próxima execução. As vendas reais permanecem desativadas.
+
+Os comandos de backup abaixo atendem somente ao SQLite local. Não fazem backup do Neon. A migração preservou o SQLite original e uma cópia anterior à mudança; o banco online passa a receber os novos dados independentemente. A retenção de recuperação do Neon e um destino de backup externo ainda precisam ser definidos.
+
 ## Configuração local
 
 O `.env` é opcional e fica ao lado de `server.py`. O carregador lê apenas linhas `CHAVE=VALOR`, comentários que começam com `#` e valores entre aspas correspondentes. Ele não executa comandos nem expande `$VAR`. Valores já definidos no ambiente do processo têm prioridade. Mantenha `.env` privado; o Git ignora esse arquivo.

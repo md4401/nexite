@@ -1,16 +1,19 @@
 # Estado da nuvem
 
 - Código privado: [GitHub `md4401/nexite`](https://github.com/md4401/nexite).
-- Projeto Vercel `nexite` criado; primeiro build aprovado em 7/10/2026. Endereço: https://nexite-mdinizmarques1-6271s-projects.vercel.app. A aplicação permanece bloqueada até conectar o banco. Publicações via Git foram solicitadas pelo conector; a ligação para deploy automático a cada push ainda não foi verificada.
+- Produção online no endereço canônico [nexite-mdinizmarques1-6271s-projects.vercel.app](https://nexite-mdinizmarques1-6271s-projects.vercel.app). O primeiro build Vercel foi marcado READY; depois disso, saúde HTTP, rotas protegidas e navegador foram verificados conforme [VALIDACAO.md](VALIDACAO.md). Deploy automático a cada push ainda não foi confirmado.
 - Senha do operador, chave de sessão, segredo do agendador e chave Maps foram instalados como variáveis privadas na Vercel. A senha local está em `.env.vercel`, ignorado pelo Git.
-- Projeto Neon existente `nexite` (`sparkling-lake-22429744`) vinculado localmente à branch `production`. A cota gratuita do Supabase foi esgotada; condições do Neon em [preços](https://neon.com/pricing). O vínculo não confirma o plano contratado nem a integração da aplicação com o banco.
-- Próximos passos para conectar a aplicação: executar [`supabase/schema.sql`](supabase/schema.sql) no SQL Editor, ou por conexão direta sem pool, como proprietário; depois habilitar login e definir senha para `nexite_app` por SQL (`ALTER ROLE nexite_app WITH LOGIN PASSWORD ...`), mantendo a role sem privilégios de proprietário, criação de roles/bancos ou `BYPASSRLS`. O schema cria a role sem login e concede os acessos da aplicação. Não use a criação de role pelo console do Neon, pois ela adiciona `neon_superuser`. Gere a senha fora deste chat e do repositório.
-- Em **Connect**, selecione `nexite_app` e copie a URL pooled para a aplicação. Configure-a como `NEXITE_DATABASE_URL` somente nas variáveis server-side da Vercel; a URL direta fica reservada à migração de proprietário. Nunca salve credenciais no repositório, navegador ou arquivos distribuídos. Sem essa variável, o desenvolvimento local continua usando SQLite.
-- A migração e as consultas ainda não foram testadas contra um PostgreSQL real ou Neon. Depois de provisionar, verificar conexão, migração e fluxo da aplicação antes de liberar vendas.
-- O plano Hobby do Vercel limita Cron Jobs a uma execução por dia e a hora configurada não é exata ([limites oficiais](https://vercel.com/docs/cron-jobs/usage-and-pricing)).
-- Não há vendas ao vivo: WhatsApp, Mercado Pago, webhook público e aprovação comercial continuam desativados até configuração e validação próprias.
+- Banco de produção no Neon, projeto `sparkling-lake-22429744`, branch `production`. A aplicação usa a conexão PostgreSQL pooled da role `nexite_app`; migrações usam conexão direta. Foram migrados 14 leads; a pesquisa concluída adicionou 2 e atualizou 1, totalizando 16. A cópia SQLite local permanece inalterada.
+- `nexite_app` é role não proprietária, sem privilégios elevados; RLS com `FORCE` está ativo nas 14 tabelas. A migração e as consultas foram exercitadas em produção e em branch Neon temporário. O branch temporário foi removido após os testes.
+- O workflow do GitHub Actions `nexite-worker.yml` executa a cada hora; a primeira execução manual teve sucesso e a retomada final também concluiu com sucesso. O Cron da Vercel permanece como fallback diário. A pesquisa real está habilitada uma vez por dia.
+- A execução `3bdaae61843ec331` concluiu com 55 consultas, 7 páginas lidas e 5 candidatos: 3 elegíveis para revisão humana e 2 excluídos por site próprio possível ou identificado. O limite da execução foi atingido e o progresso parcial foi salvo; a pesquisa não é exaustiva. Relatório: `test-output/production-research-validation.json`.
+- O estado comercial segue protegido: `live=false` e `offer_approved=false`. Não há credenciais de WhatsApp ou Mercado Pago configuradas, e não houve envio de mensagens nem movimentação de dinheiro.
+- Os valores atuais do painel, R$ 497 de implantação e R$ 39 mensais, foram preservados, mas não aprovados como oferta. Preços históricos no guia de ativação precisam de confirmação do proprietário antes de qualquer venda.
+- A chave Maps retorna HTTP 403 `PERMISSION_DENIED`; a busca web DDGS retornou 2 resultados na validação. Isso limita a pesquisa real atual.
+- O conector anteriormente recebeu HTTP 403 ao tentar ler os logs e a URL protegida da Vercel. As verificações posteriores de endpoints e navegador passaram; o erro anterior não foi evidência de falha da aplicação.
+- Condições atuais do Neon estão em [preços](https://neon.com/pricing). A configuração de banco usa pooled para tráfego da aplicação e conexão direta para migrações, conforme a [documentação Neon](https://neon.com/docs/connect/connection-pooling).
 
-O conector recusou acesso aos logs e à URL protegida com HTTP 403. A Vercel marcou o primeiro build como READY; esse estado histórico não confirma funcionamento HTTP. A verificação ainda depende de acesso aos logs/URL protegida, provisionamento do Neon e validação da aplicação.
+O primeiro build Vercel foi marcado READY; isso foi apenas o estado do build. O conector anteriormente recebeu HTTP 403 ao tentar ler logs e a URL protegida. Desde então, a produção foi conectada e validada por verificações HTTP e de navegador; o 403 do conector continua como limitação de acesso a esses logs/URL.
 
 ## Ferramentas Neon nesta pasta
 
@@ -19,5 +22,5 @@ O conector recusou acesso aos logs e à URL protegida com HTTP 403. A Vercel mar
 - MCP Neon configurado para Codex em `.codex/config.toml`, com OAuth e restrito ao projeto informado. Não foi gravada chave de API nessa configuração; a primeira conexão MCP pode pedir autorização. Outros servidores existentes foram preservados.
 - `.neon` registra o vínculo e está ignorado pelo Git. `neon.ts` contém exatamente `defineConfig({})`; `package.json` e `package-lock.json` registram `@neon/config` e `@neon/env`.
 - `neon config plan` e `neon deploy --no-env-pull` concluídos: nenhuma alteração remota necessária, serviço Postgres. Não foram criados Auth, Functions, buckets ou AI Gateway.
-- Pull de variáveis foi omitido para preservar o `.env` existente. Esse arquivo foi conferido por hash antes/depois e permaneceu intacto. O banco ainda não foi aplicado nem conectado ao backend/Vercel.
+- Pull de variáveis foi omitido para preservar o `.env` local; credenciais de produção permanecem nas variáveis privadas da Vercel.
 - `.vercelignore` exclui `.neon`, `.codex/`, `.agents/` e `skills-lock.json` dos artefatos de hospedagem.

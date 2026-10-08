@@ -308,11 +308,13 @@ class Handler(BaseHTTPRequestHandler):
                 leads = [enriched(json.loads(r['data'])) for r in db.execute('SELECT data FROM leads ORDER BY rowid DESC')]
                 events = [dict(r) for r in db.execute('SELECT * FROM events ORDER BY id DESC LIMIT 12')]
                 cfg = settings(db)
+                storage = 'postgres' if isinstance(db, database.PostgresConnection) else 'sqlite'
             search_status = discovery.service_status()
             jobs = [{k:v for k,v in job.items() if k not in ('results','candidates')} | {'result_count':len(job['results'])} for job in DISCOVERY.jobs()]
             commercial = COMMERCE.state()
             return self.reply(200, {'leads': leads, 'settings': cfg, 'events': events, 'search':search_status, 'search_jobs':jobs, 'commerce': commercial,
-                'integrations': {'discovery': search_status['available'], 'whatsapp': False, 'payment': False, 'hosting': False}})
+                'integrations': {'discovery': search_status['available'], 'whatsapp': False, 'payment': False,
+                                 'database': storage, 'hosting': discovery.cloud_mode() and not operations.verify_production_config('0.0.0.0')}})
         if path.startswith('/api/discovery/jobs/'):
             try:
                 return self.reply(200, DISCOVERY.read(path.removeprefix('/api/discovery/jobs/')))

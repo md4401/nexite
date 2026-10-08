@@ -109,8 +109,11 @@ class CommerceHttpTests(unittest.TestCase):
         self.assertEqual(status, 403)
         status, _, _ = self.request('GET', '/api/state')
         self.assertEqual(status, 401)
-        status, _, _ = self.request('GET', '/api/state', headers=self.admin_header())
+        status, _, body = self.request('GET', '/api/state', headers=self.admin_header())
         self.assertEqual(status, 200)
+        integrations = json.loads(body)['integrations']
+        self.assertEqual(integrations['database'], 'sqlite')
+        self.assertFalse(integrations['hosting'])
 
         lead = self.add_lead('Barbearia Horizonte', '11987654321')
         order = {'id': 'order123', 'lead_id': lead['id'], 'version': 1, 'status': 'awaiting_payment',

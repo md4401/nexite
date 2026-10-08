@@ -10,7 +10,7 @@ Verificação executada em 6 de outubro de 2026, em ambiente local.
 - Backup do banco real do piloto criado antes da migração e restaurado em um arquivo separado; `integrity_check` aprovado e **13 registros preservados**. O banco ativo não foi substituído. Evidência: `test-output/backup-validation.json`.
 - Servidor atualizado disponível em `http://127.0.0.1:8788`; automação e operação ao vivo desativadas. A chave do Maps já configurada foi preservada em `.env`, sem aparecer em relatórios ou pacote.
 
-## Limites da evidência
+## Limites da evidência local — 6 de outubro de 2026
 
 As chamadas Meta e Mercado Pago são simuladas nos testes. Eles verificam regras, assinaturas e formato de requisições, mas não homologam credenciais, contas, permissões, templates ou transações reais. A pesquisa de navegador usa fontes fictícias para permitir reprodução sem consultas externas.
 
@@ -18,9 +18,22 @@ Nenhuma venda real foi realizada. Não foi configurado servidor permanente, TLS/
 
 A evolução funcional e as dependências estão em `STATUS-IMPLEMENTACAO.md` e `OPERACAO.md`. O resultado não comprova 100% de automação comercial em produção.
 
-## Preparação para nuvem — 7 de outubro de 2026
+## Preparação para nuvem — registro histórico de 7 de outubro de 2026
 
 - 118 testes automatizados passaram; relatório local em `test-output/cloud-backend-tests.txt`. Incluem compatibilidade SQL e proteção do ponto de entrada serverless.
 - Reexecutadas 21 verificações de navegador: 14 da pesquisa e 7 do fluxo comercial, todas aprovadas, sem erros, em computador e celular.
 - Primeiro build na Vercel aprovado (READY); leitura de logs e URL protegida recusada pelo conector com HTTP 403. Postgres real e conexão com Supabase ainda não validados. Os testes de compatibilidade usam mocks; não substituem integração com o banco remoto.
 - Projeto Vercel criado e variáveis privadas de segurança instaladas. A tentativa com escopo explícito retornou HTTP 403; a configuração pelo acesso padrão ao mesmo projeto foi concluída. Banco remoto ainda pendente.
+
+## Produção Vercel e Neon — 7 de outubro de 2026
+
+- Produção online em [nexite-mdinizmarques1-6271s-projects.vercel.app](https://nexite-mdinizmarques1-6271s-projects.vercel.app), conectada ao Neon `sparkling-lake-22429744`, branch `production`, pela URL pooled de `nexite_app`. A role não é proprietária e não tem privilégios elevados; RLS com `FORCE` está ativo nas 14 tabelas.
+- Migração trouxe 14 leads e preservou o SQLite local. A pesquisa real concluída adicionou 2 leads e atualizou 1, totalizando 16 no Neon; não houve pedido nem mensagem. O branch Neon temporário de validação foi removido; branches `production` e `vercel-dev` foram preservados.
+- **118 testes de backend locais passaram.** Outros **30 testes de comércio passaram contra um branch Neon temporário usando a conexão pooled**. Os provedores de mensagens e pagamento foram simulados; os testes não validam envio, cobrança ou contas reais.
+- A saúde `/api/health` respondeu 200 e identificou `postgres`; `/comece` respondeu 200; `/api/state` respondeu 401 sem autenticação e 200 com autenticação (16 leads). O endpoint do worker respondeu 401 sem segredo e 200 com autorização.
+- Navegador em desktop e celular respondeu 200, sem erros e sem overflow horizontal.
+- O workflow `nexite-worker.yml` tem execução horária; a primeira execução manual e a retomada final terminaram com sucesso. O Cron Vercel segue como fallback diário.
+- A pesquisa diária está habilitada. A execução `3bdaae61843ec331` terminou com 55 consultas, 7 páginas e 5 candidatos: 3 elegíveis para revisão e 2 excluídos por site próprio possível ou encontrado. O limite da execução salvou progresso parcial para a próxima; não é uma varredura exaustiva. Evidência em `test-output/production-research-validation.json`.
+- Google Maps respondeu HTTP 403 `PERMISSION_DENIED`; DDGS retornou 2 resultados. A pesquisa concluída usa os resultados disponíveis, que precisam de revisão antes de qualquer proposta.
+- `live=false` e `offer_approved=false`; as credenciais WhatsApp e Mercado Pago estão ausentes. Nenhuma mensagem real foi enviada e nenhum dinheiro foi movimentado. Os valores atuais do painel (R$ 497 de implantação e R$ 39 mensais) foram preservados, mas seguem sem aprovação do proprietário; os preços históricos do guia de ativação exigem confirmação.
+- O erro 403 anterior do conector ao ler logs/URL protegida da Vercel é histórico; as verificações HTTP e de navegador posteriores passaram.
