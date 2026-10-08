@@ -172,6 +172,8 @@ async function checkFocusAndActions(page, label) {
   assert(skipStyle.visible && skipStyle.display !== 'none' && skipStyle.visibility !== 'hidden', `${label}: skip link is not visible on focus`);
   assert((skipStyle.outlineStyle !== 'none' && parseFloat(skipStyle.outlineWidth) > 0) || skipStyle.boxShadow !== 'none', `${label}: keyboard focus has no visible indicator`);
   await page.keyboard.press('Enter');
+  // The address changes a moment after the key press; without waiting, a slower machine reads the old one.
+  await page.waitForURL(url => url.hash === '#conteudo', {timeout: 5000}).catch(() => {});
   assert.equal(new URL(page.url()).hash, '#conteudo', `${label}: skip link did not target main content`);
   const cta = page.locator('.hero-cta').first();
   assert(await cta.isVisible(), `${label}: primary contact action is not visible`);
