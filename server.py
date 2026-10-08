@@ -441,6 +441,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, self.commercial_action(path, data))
             if path == '/api/discovery/start':
                 return self.reply(200, DISCOVERY.start(data))
+            if path == '/api/discovery/run':
+                # Online there is no background thread: the open panel advances its own search one bounded slice at a time.
+                return self.reply(200, DISCOVERY.run_cloud_once(max_seconds=120) if discovery.cloud_mode() else {'ok': True, 'claimed': False})
             if path == '/api/discovery/resume':
                 return self.reply(200, DISCOVERY.resume(str(data.get('job_id',''))))
             if path == '/api/discovery/place':

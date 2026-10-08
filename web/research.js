@@ -141,7 +141,16 @@ function researchFindings(lead) {
   return `<div class="lead-research"><strong>Pesquisa automática · ${date(info.at)}</strong><p>${esc(info.label)}</p><p class="field-help">Identidade e unidade a conferir. Sugestões não alteram suas informações confirmadas.</p><div class="button-row"><a href="${esc(info.maps_url)}" target="_blank" rel="noopener noreferrer">Abrir Google Maps ↗</a><button class="text-button" data-action="search-lead" data-id="${lead.id}">Pesquisar novamente</button></div>${extendedFindings(info)}${info.place_id&&state.search?.maps_api?`<button class="button" data-action="search-place" data-id="${lead.id}">Consultar detalhes no Google Maps</button>`:''}<details><summary>Fontes encontradas (${(lead.research_sources||[]).length})</summary>${(lead.research_sources||[]).map(s=>`<a class="research-source" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer"><span>${sourceLabels[s.source]}</span><strong>${esc(s.title)}</strong><small>${esc(s.snippet||s.url)}</small></a>`).join('')}</details></div>`;
 }
 
+let searchDriving=false;
+async function driveSearch() {
+  // Online, a search only moves when something runs a slice; without this it waited for the next scheduled worker.
+  if(searchDriving)return;
+  searchDriving=true;
+  try{while(searchJob&&['running','queued'].includes(searchJob.status)){if(!(await api('/api/discovery/run',{})).claimed)break;}}
+  catch(error){}finally{searchDriving=false;}
+}
 function startSearchPolling() {
+  driveSearch();
   if (searchTimer) return;
   searchTimer=setInterval(async()=>{
     if(current!=='discover'||!searchJob||!['running','queued'].includes(searchJob.status)){clearInterval(searchTimer);searchTimer=null;return;}

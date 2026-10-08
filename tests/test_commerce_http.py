@@ -184,6 +184,16 @@ class CommerceHttpTests(unittest.TestCase):
         self.assertEqual(json.loads(body)['research_funnel'],
                          {'researched': 0, 'identity': 0, 'eligible': 0, 'imported': 0, 'confirmed': 0, 'preview': 0, 'reviewed': 0, 'had_site': 0})
 
+    def test_panel_can_advance_its_own_search_when_hosted(self):
+        headers = {**self.admin_header(), 'Content-Type': 'application/json', 'X-Vitrine-Request': '1'}
+        status, _, body = self.request('POST', '/api/discovery/run', b'{}', headers)
+        self.assertEqual((status, json.loads(body)), (200, {'ok': True, 'claimed': False}))
+        with patch.dict(os.environ, {'NEXITE_SERVERLESS': '1'}),              patch.object(server.DISCOVERY, 'run_cloud_once', return_value={'ok': True, 'claimed': True, 'status': 'queued'}) as run:
+            status, _, body = self.request('POST', '/api/discovery/run', b'{}', headers)
+        self.assertEqual((status, json.loads(body)['claimed']), (200, True))
+        run.assert_called_once_with(max_seconds=120)
+        self.assertEqual(self.request('POST', '/api/discovery/run', b'{}', {'Content-Type': 'application/json', 'X-Vitrine-Request': '1'})[0], 401)
+
 
 if __name__ == '__main__':
     unittest.main()
