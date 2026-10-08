@@ -1,0 +1,41 @@
+name: Nexite worker
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexite-worker
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      NEXITE_CRON_SECRET: ${{ secrets.NEXITE_CRON_SECRET }}
+    steps:
+      - name: Run Nexite worker
+        run: |
+          curl --fail --silent --show-error --max-time 240 \
+            --output "$RUNNER_TEMP/nexite-worker-response.json" \
+            --header "Authorization: Bearer ${NEXITE_CRON_SECRET}" \
+            "https://nexite-mdinizmarques1-6271s-projects.vercel.app/api/cron"
+          python - <<'PY'
+          import json
+          import os
+
+          path = os.path.join(os.environ["RUNNER_TEMP"], "nexite-worker-response.json")
+          with open(path, encoding="utf-8") as response:
+              data = json.load(response)
+          if data.get("ok") is not True or not isinstance(data.get("tasks"), int):
+              raise SystemExit("Nexite worker returned an invalid response")
+          research = data.get("research")
+          if not isinstance(research, dict) or not isinstance(research.get("claimed"), bool):
+              raise SystemExit("Nexite worker returned an invalid response")
+          print(f"tasks={data['tasks']} research_claimed={research['claimed']}")
+          PY
