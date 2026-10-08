@@ -127,12 +127,19 @@ class DatabaseAdapterTests(unittest.TestCase):
             "autocommit": False,
             "prepare_threshold": None,
             "connect_timeout": 10,
-            "options": "-c statement_timeout=30000 -c lock_timeout=25000",
         })
         self.assertIn("sslmode=require", connect.call_args.args[0])
         statements = [sql for sql, _params in fake_connection.calls]
+        self.assertEqual(statements.count("SET LOCAL statement_timeout = '30s'"), 2)
+        self.assertEqual(statements.count("SET LOCAL lock_timeout = '25s'"), 2)
         self.assertEqual(statements.count("SELECT pg_advisory_xact_lock(%s)"), 2)
         self.assertEqual(statements.count("SET LOCAL search_path TO nexite, pg_catalog"), 2)
+        for index, statement in enumerate(statements):
+            if statement == "SELECT pg_advisory_xact_lock(%s)":
+                self.assertEqual(statements[index - 2:index], [
+                    "SET LOCAL statement_timeout = '30s'",
+                    "SET LOCAL lock_timeout = '25s'",
+                ])
         self.assertTrue(fake_connection.closed)
 
     def test_postgres_schema_scripts_are_allowlisted_and_version_checked(self):

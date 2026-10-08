@@ -1,7 +1,7 @@
-"""SQLite-local / Supabase-Postgres connection adapter for the Vitrine server.
+"""SQLite-local / Neon-Postgres connection adapter for the Vitrine server.
 
 Postgres mode deliberately supports only this application's known SQLite SQL
-surface. Schema creation belongs to ``supabase/schema.sql``; arbitrary DDL is
+surface. Schema creation belongs to the reviewed SQL migration; arbitrary DDL is
 rejected instead of being guessed or sent over a privileged connection.
 """
 from __future__ import annotations
@@ -299,6 +299,8 @@ class PostgresConnection:
         if self._in_transaction():
             return
         try:
+            self._connection.execute("SET LOCAL statement_timeout = '30s'")
+            self._connection.execute("SET LOCAL lock_timeout = '25s'")
             self._connection.execute("SELECT pg_advisory_xact_lock(%s)", (_ADVISORY_LOCK_KEY,))
             self._connection.execute("SET LOCAL search_path TO nexite, pg_catalog")
         except Exception:
@@ -378,7 +380,7 @@ def open_database(path: str | Path):
     """Open one transaction-scoped database connection.
 
     SQLite remains the default for local use. Set NEXITE_DATABASE_URL (preferred)
-    or DATABASE_URL on the server to use the private Supabase Postgres schema.
+    or DATABASE_URL on the server to use the private Neon/Postgres schema.
     """
     dsn = os.environ.get("NEXITE_DATABASE_URL") or os.environ.get("DATABASE_URL")
     if not dsn:
@@ -403,7 +405,6 @@ def open_database(path: str | Path):
             autocommit=False,
             prepare_threshold=None,
             connect_timeout=10,
-            options="-c statement_timeout=30000 -c lock_timeout=25000",
         )
     except Exception:
         raise DatabaseError("PostgreSQL connection failed.") from None
