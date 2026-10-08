@@ -13,6 +13,7 @@ import unicodedata
 import research_quality
 import research_efficiency
 import registry
+import enrichers
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from html import unescape
@@ -37,6 +38,8 @@ RUN_LOCK = threading.RLock()
 LIVE_MAPS = {}  # Google Places content is transient and never copied into SQLite.
 DISCOVERY_LEASE_SECONDS = 240
 LEASE_CHECK_SECONDS = 5
+# ponytail: one pilot city; add a row per city when the pilot expands.
+BOOKING_LISTINGS = {'osasco': 'https://booksy.com/pt-br/s/barbearias/984720_osasco'}
 
 
 def cloud_mode():
@@ -146,7 +149,7 @@ class SafeRedirect(request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, safe_url(newurl))
 
 
-def fetch_public(url, max_bytes=650000):
+def fetch_public(url, max_bytes=1500000):
     url = safe_url(url)
     opener = request.build_opener(SafeRedirect())
     with opener.open(request.Request(url, headers={'User-Agent': USER_AGENT, 'Accept': 'text/html,application/xhtml+xml'}), timeout=8) as response:
@@ -311,7 +314,9 @@ def search(query, limit=8, page=1):
                                       backend='google,duckduckgo,brave,mojeek,yahoo')
     except DDGSException as exc:
         if str(exc).strip().rstrip('.')=='No results found':return []
-        raise
+        results = enrichers.brave_search(query, limit, page)
+        if results is None:
+            raise
     normalized = []
     seen = set()
     for item in results:
@@ -375,6 +380,45 @@ def maps_details(place_id):
         raise ValueError(f'Google Maps retornou HTTP {exc.code}. Confira chave, API e quotas.') from None
     except Exception as exc:
         raise ValueError(f'Detalhes do Google Maps indisponíveis ({type(exc).__name__}). Confira a configuração.') from None
+
+
+def listing_seeds(city, known, limit):
+    """Businesses listed on a booking platform for the city: active, reachable and usually without a site of their own."""
+    base = BOOKING_LISTINGS.get(research_quality._city_key(city))
+    found = []
+    for page in range(1, 4) if base and limit > 0 else ():
+        url = base + (f'?businessesPage={page}' if page > 1 else '')
+        if not robots_allows(url):
+            break
+        links = list(dict.fromkeys(re.findall(r'/pt-br/\d+_[a-z0-9-]+_barbearias_\d+_[a-z0-9-]+', fetch_public(url)[0])))
+        if not links:
+            break
+        for path in links:
+            link = clean_url('https://booksy.com' + path)
+            name = path.rsplit('/', 1)[-1].split('_')[1].replace('-', ' ').title()
+            if link in known or not name_tokens(name) or any(seed['_seed_key'] == link for seed in found):
+                continue
+            found.append({'name': name, '_seed_key': link, 'sources': [{'title': name, 'url': link, 'source': 'web', 'access': 'indexed',
+                          'snippet': f'Perfil de agendamento em {city}.', 'at': timestamp()}]})
+            if len(found) >= limit:
+                return found
+    return found
+
+
+def site_issues(text, url):
+    """Plain signs that an existing site serves the business badly."""
+    parser = PageParser(); parser.feed(text)
+    lowered = text.casefold()
+    issues = []
+    if not url.startswith('https://'):
+        issues.append('sem conexão segura (HTTPS)')
+    if not re.search(r'<meta[^>]+name=["\']viewport', lowered):
+        issues.append('sem versão para celular')
+    if re.search(r'em constru[cç][aã]o|under construction|dom[ií]nio [àa] venda|domain (?:is )?for sale', lowered):
+        issues.append('em construção ou domínio à venda')
+    elif len(' '.join(parser.text)) < 600:
+        issues.append('quase sem conteúdo')
+    return issues
 
 
 def domain_labels(name):
@@ -623,6 +667,11 @@ def enrich_public(candidate, city, page_limit, stop, checkpoint=None):
                             before = {'name': candidate['name'], 'city': city, 'facts': candidate.get('facts', [])}
                             parser = PageParser(); parser.feed(text)
                             page_text = ' '.join(parser.text)[:18000]
+                            fields = {f['field'] for f in facts}
+                            if not {'address', 'services'} <= fields:
+                                facts.extend({'field': field, 'value': value, 'source': final, 'verified': False, 'confidence': 'extração por modelo; conferir'}
+                                             for field, value in enrichers.llm_facts(page_text, candidate['name'], city)
+                                             if field not in fields or field == 'services')
                             structured = next((n for payload in parser.jsonld for n in schema_nodes(payload)
                                                if identity_matches(candidate['name'], n.get('name', ''))
                                                and isinstance(n.get('address'), dict)
@@ -654,6 +703,7 @@ def enrich_public(candidate, city, page_limit, stop, checkpoint=None):
                                     reference['page_identity_facts'] = page_identity_facts
                             first_party = research_quality.source_kind(final, candidate['name']) == 'web' and own_domain_candidate(candidate['name'], final)
                             if first_party:
+                                candidate['site_quality'] = {'url': final, 'issues': site_issues(text, final)}
                                 supported = research_quality.identity_assessment(page_identity, city)['status'] == 'supported'
                                 candidate.setdefault('website_evidence', []).append({'url': final, 'source': final,
                                     'kind': 'identity_match' if supported else 'domain_match', 'confirmed': supported, 'at': timestamp()})
@@ -692,6 +742,8 @@ def enrich_public(candidate, city, page_limit, stop, checkpoint=None):
             for reference in candidate['sources']:
                 if reference['url'] == url: reference['read_status'] = 'unavailable'
             candidate['page_notes'].append({'url':url,'reason':'Não foi possível ler esta página ('+type(exc).__name__+').'})
+            if isinstance(exc, socket.gaierror):
+                candidate.setdefault('dead_hosts', []).append(domain(url))
             visited.add(url)
             candidate['_visited_pages']=list(visited)
             candidate['_page_queue']=queue
@@ -740,8 +792,9 @@ def website_filter(candidate, known_site=False):
 
 
 class DiscoveryService:
-    def __init__(self, connect, new_lead, store_lead, event):
+    def __init__(self, connect, new_lead, store_lead, event, settings=None):
         self.connect, self.new_lead, self.store_lead, self.event = connect, new_lead, store_lead, event
+        self.settings = settings
         self.worker = None
 
     def init(self):
@@ -862,6 +915,9 @@ class DiscoveryService:
                        use_registry=bool(data.get('use_registry', False)), probe_domains=bool(data.get('probe_domains', False)),
                        metrics={'queries_avoided': 0, 'reused_candidates': 0, 'stages': {}})
             with self.connect() as db:
+                # Listing sites the operator kept rejecting stop counting as identity evidence.
+                trust = self.settings(db).get('source_trust', {}) if self.settings else {}
+                job['distrusted_hosts'] = sorted(host for host, (good, bad) in trust.items() if bad >= 3 and bad > good)
                 if job['lead_id']:
                     row=db.execute('SELECT data FROM leads WHERE id=?',(job['lead_id'],)).fetchone()
                     if not row:
@@ -1161,6 +1217,7 @@ class DiscoveryService:
         candidate.setdefault('website_evidence', [])
         candidate.setdefault('details', [])
         candidate.setdefault('site_checks', [])
+        candidate['distrusted_hosts'] = job.get('distrusted_hosts', [])
         if candidate.get('registry') and not any(f.get('confidence') == registry.CONFIDENCE for f in candidate['facts']):
             candidate['facts'] = registry.facts(candidate) + candidate['facts']
         scope = f'"{candidate["name"]}" "{job["city"]}"'
@@ -1202,6 +1259,7 @@ class DiscoveryService:
             candidate['stage'] = 'read'
             if not self.progress(job, stop, active_candidate=candidate): return False
         if candidate['stage'] == 'read':
+            self.instagram(candidate, job['city'])
             enrich_public(candidate, job['city'], job.get('page_limit', 6), stop,
                           checkpoint=lambda: self.progress(job, stop, active_candidate=candidate))
             if stop.is_set(): return False
@@ -1226,10 +1284,12 @@ class DiscoveryService:
         candidate['evidence'] = compare_evidence(candidate['facts'])
         candidate['coverage'] = research_coverage(candidate)
         candidate['website_assessment'] = {'with_site': 'possible_site', 'possible_site': 'possible_site', 'unresolved': 'unknown'}.get(candidate['site_verdict']['status'], 'social_only' if any(s['source'] in ('instagram', 'facebook') for s in candidate['sources']) else 'not_found')
-        candidate['assessment_label'] = candidate['site_verdict']['reason']
+        issues = (candidate.get('site_quality') or {}).get('issues') or []
+        candidate['assessment_label'] = candidate['site_verdict']['reason'] + (' Site com problemas: ' + '; '.join(issues) + '.' if issues else '')
         candidate['identity_status'] = candidate['identity']['reason']
+        candidate['commercial'] = research_quality.commercial_signals(candidate)
         candidate['score'] = {'high': 80, 'medium': 50, 'low': 20}[candidate['quality']['priority']]
-        candidate['score_reason'] = candidate['quality']['reason']
+        candidate['score_reason'] = candidate['quality']['reason'] + (' Sinais comerciais: ' + ', '.join(candidate['commercial']['reasons']) + '.' if candidate['commercial']['reasons'] else '')
         maps_query = {'api': 1, 'query': candidate['name'] + ' ' + job['city']}
         if candidate.get('place_id'): maps_query['query_place_id'] = candidate['place_id']
         candidate['maps_url'] = 'https://www.google.com/maps/search/?' + urlencode(maps_query)
@@ -1245,12 +1305,40 @@ class DiscoveryService:
             candidate.pop(key, None)
         return not stop.is_set()
 
-    def registry_seeds(self, job):
+    def official_seeds(self, job):
+        """Unresearched businesses from the company registry, topped up from the city's booking listing."""
         with self.connect() as db:
-            known = {research_quality._registry_number(lead) for lead in self._leads(db)}
+            leads = self._leads(db)
+            numbers = {research_quality._registry_number(lead) for lead in leads}
+            pages = {clean_url(source.get('url', '')) for lead in leads for source in lead.get('research_sources', [])}
             for row in db.execute('SELECT data FROM discovery_jobs'):
-                known.update(research_quality._registry_number(result) for result in json.loads(row['data']).get('results', []))
-        return registry.seeds(job['city'], job.get('neighborhood', ''), known - {''}, job['limit'])
+                for result in json.loads(row['data']).get('results', []):
+                    numbers.add(research_quality._registry_number(result))
+                    pages.update(clean_url(source.get('url', '')) for source in result.get('sources', []))
+        seeds = registry.seeds(job['city'], job.get('neighborhood', ''), numbers - {''}, job['limit'])
+        try:
+            seeds += listing_seeds(job['city'], pages, job['limit'] - len(seeds))
+        except (OSError, ValueError):
+            job['warnings'].append('Listagem de agendamento indisponível; a pesquisa seguiu pelas outras fontes.')
+        return seeds
+
+    @staticmethod
+    def instagram(candidate, city):
+        """Read the public business profile through the official API when it is configured."""
+        row = next((s for s in candidate['sources'] if s['source'] == 'instagram' and profile_result(s)), None)
+        profile = enrichers.instagram_profile(urlparse(row['url']).path.strip('/')) if row and not candidate.get('instagram') else None
+        if not profile:
+            return
+        candidate['instagram'] = {'followers': profile['followers'], 'posts': profile['posts']}
+        found = suggested_facts(candidate['name'], [{'url': row['url'], 'source': 'instagram', 'snippet': profile['bio']}], city, city_checked=True)[1:]
+        candidate['facts'].extend({**fact, 'confidence': 'perfil oficial; conferir'} for fact in found)
+        row.update(access='read', read_status='read', page_identity_facts={
+            'name': profile['name'], 'city': city if normalize(city) in normalize(profile['bio']) else '',
+            'address': next((fact['value'] for fact in found if fact['field'] == 'address'), '')})
+        site = public_link(profile['website'])
+        if site and not on_domain(domain(site), SOCIAL + DIRECTORIES):
+            if site not in candidate['website_candidates']: candidate['website_candidates'].append(site)
+            candidate['website_evidence'].append({'url': site, 'source': row['url'], 'kind': 'official_link', 'confirmed': False, 'at': timestamp()})
 
     @staticmethod
     def probe_domains(candidate, city, stop):
@@ -1261,24 +1349,27 @@ class DiscoveryService:
         for host in (label + suffix for label in domain_labels(candidate['name']) for suffix in ('.com.br', '.com')):
             if host in done or len(checks) >= 8 or stop.is_set():
                 continue
-            status, url = 'free', 'https://' + host + '/'
+            status, url, text = 'free', 'https://' + host + '/', ''
             try:
                 owner = rdap_lookup(host) if host.endswith('.br') else ''
                 if owner is not None:
-                    if number and owner[:8] == number[:8]:
-                        status = 'owner_match'
+                    try:
+                        text, final = fetch_public(url) if robots_allows(url) else ('', url)
+                    except (OSError, ValueError):
+                        status = 'registered' if host.endswith('.br') else 'free'
                     else:
                         # Registered or foreign TLD: it only counts if the page itself is about this business.
-                        try:
-                            text, final = fetch_public(url) if robots_allows(url) else ('', url)
-                            matches = bool(text) and not extract_public_page(text, final, candidate['name'], city)[3]
-                            status = 'matches_business' if matches else 'other_content'
-                        except (OSError, ValueError):
-                            status = 'registered' if host.endswith('.br') else 'free'
+                        matches = bool(text) and not extract_public_page(text, final, candidate['name'], city)[3]
+                        status = 'matches_business' if matches else 'other_content'
+                    if number and owner[:8] == number[:8]:
+                        status = 'owner_match'
             except Exception:
                 status = 'unavailable'
             checks.append({'domain': host, 'status': status, 'at': timestamp()})
+            if status == 'free':
+                candidate.setdefault('dead_hosts', []).append(host)
             if status in ('owner_match', 'matches_business'):
+                candidate['site_quality'] = {'url': url, 'issues': site_issues(text, url) if text else ['fora do ar ou sem leitura']}
                 if url not in candidate['website_candidates']: candidate['website_candidates'].append(url)
                 candidate['website_evidence'].append({'url': url, 'source': 'https://rdap.registro.br/domain/' + host if status == 'owner_match' else url,
                     'kind': 'registrant_match' if status == 'owner_match' else 'domain_match', 'confirmed': status == 'owner_match', 'at': timestamp()})
@@ -1318,7 +1409,7 @@ class DiscoveryService:
                 candidates=job['candidates']
             elif job['lead_id']:
                 candidates=[{'name':job['seed_name'],'sources':[]}]
-            elif modern and job.get('use_registry') and (official := self.registry_seeds(job)):
+            elif modern and job.get('use_registry') and (official := self.official_seeds(job)):
                 candidates=official
             else:
                 with ThreadPoolExecutor(max_workers=1) as pool:
@@ -1572,7 +1663,7 @@ class DiscoveryService:
                     site_verdict=candidate['site_verdict'], quality=candidate['quality'],
                     website_check_complete=candidate['website_check_complete'], research_snapshot=snapshot,
                     current_job_id=job['id'], site_expires_at=snapshot['expires_at'], researched_at=snapshot['at'], status='completed')
-            for key in ('details','evidence','page_notes','pages_read','coverage','site_checks','registry','domain_checks'):
+            for key in ('details','evidence','page_notes','pages_read','coverage','site_checks','registry','domain_checks','commercial','site_quality','instagram'):
                 if key in candidate:lead['discovery'][key]=candidate[key]
             self.store_lead(db,lead)
             candidate['lead_id']=lead['id']

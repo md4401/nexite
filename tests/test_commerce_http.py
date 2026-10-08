@@ -182,7 +182,7 @@ class CommerceHttpTests(unittest.TestCase):
         status, _, body = self.request('GET', '/api/state', headers=self.admin_header())
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)['research_funnel'],
-                         {'researched': 0, 'identity': 0, 'eligible': 0, 'imported': 0, 'confirmed': 0, 'preview': 0})
+                         {'researched': 0, 'identity': 0, 'eligible': 0, 'imported': 0, 'confirmed': 0, 'preview': 0, 'reviewed': 0, 'had_site': 0})
 
 
 if __name__ == '__main__':

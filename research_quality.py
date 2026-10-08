@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from datetime import datetime
 from urllib.parse import urlsplit
 
 
@@ -141,11 +142,11 @@ def _street_key(value: object) -> str:
     return ""
 
 
-def _listing_identity(name: str, city: str, sources: list[dict], facts: list[dict]) -> dict | None:
+def _listing_identity(name: str, city: str, sources: list[dict], facts: list[dict], distrusted=()) -> dict | None:
     """Identity from directory or booking pages about this business, for places without a site of their own."""
     found: dict[str, dict] = {}
     for row in sources:
-        if _first_party_source(name, row):
+        if _first_party_source(name, row) or _host(row.get("url")) in distrusted:
             continue
         # The primary title segment must name this business; synthetic or list-page titles do not count.
         title = re.split(r"\s+[-–—|]\s+|\s*\|\s*", str(row.get("title") or ""))[0]
@@ -159,9 +160,11 @@ def _listing_identity(name: str, city: str, sources: list[dict], facts: list[dic
         for address in addresses:
             key = _street_key(address)
             if key and _has_city(str(address) + " " + context, city):
-                entry = found.setdefault(key, {"hosts": set(), "read": False})
+                entry = found.setdefault(key, {"hosts": set(), "read": False, "profile": False})
                 entry["hosts"].add(_host(row.get("url")))
                 entry["read"] = entry["read"] or read
+                # A booking profile is kept by the business itself, unlike a directory entry.
+                entry["profile"] = entry["profile"] or (read and source_kind(str(row.get("url") or "")) == "booking")
     if not found:
         return None
     if len(found) > 1:
@@ -169,7 +172,7 @@ def _listing_identity(name: str, city: str, sources: list[dict], facts: list[dic
                 "confidence": "low"}
     entry = next(iter(found.values()))
     # A single listing can be stale or belong to a namesake: require a distinctive name or a second site in agreement.
-    if len(entry["hosts"]) >= 2 or (entry["read"] and len(_tokens(name)) >= 2):
+    if len(entry["hosts"]) >= 2 or entry["profile"] or (entry["read"] and len(_tokens(name)) >= 2):
         return {"status": "supported", "reason": "Nome, cidade e endereço completo conferem em listagem pública; conferir a unidade.",
                 "confidence": "medium"}
     return None
@@ -387,7 +390,7 @@ def identity_assessment(candidate: dict, city: str) -> dict:
         confidence = "high" if len(domains) > 1 and len(primary_phones) <= 1 else "medium"
         return {"status": "supported", "reason": "Nome, cidade e endereço completo conferem em fonte primária.",
                 "confidence": confidence}
-    listing = _listing_identity(name, city, sources, facts)
+    listing = _listing_identity(name, city, sources, facts, set(candidate.get("distrusted_hosts") or ()))
     if listing:
         return listing
     return {"status": "insufficient", "reason": "Falta uma fonte primária que confirme nome, cidade e endereço completo.",
@@ -464,6 +467,9 @@ def site_assessment(candidate: dict, city: str) -> dict:
                 if _domain_matches(name, url) and not _is_directory(_host(url)):
                     possible.append({"url": url, "kind": "official_link", "confirmed": False,
                                      "source": detail.get("source")})
+    # A link to a domain that does not exist (some platforms publish made-up addresses) is not a site.
+    dead = set(candidate.get("dead_hosts") or ())
+    possible = [item for item in possible if _host(item.get("url")) not in dead]
     if possible:
         unique = {}
         for item in possible:
@@ -477,6 +483,26 @@ def site_assessment(candidate: dict, city: str) -> dict:
                 + (f"; {probed} endereços prováveis conferidos." if probed else "."), "evidence": []}
     return {"status": "unresolved", "reason": "As verificações de site estão ausentes, incompletas ou falharam.",
             "evidence": []}
+
+
+def commercial_signals(candidate: dict, year: int | None = None) -> dict:
+    """Public signs that the business is established and already spends on its presence. Not a payment estimate."""
+    score, reasons = 0, []
+    since = str((candidate.get("registry") or {}).get("since") or "")[:4]
+    years = (year or datetime.now().year) - int(since) if since.isdigit() else 0
+    if years >= 3:
+        score += 25; reasons.append(f"{years} anos de CNPJ ativo")
+    kinds = {source_kind(str(row.get("url") or ""), str(row.get("title") or "")) for row in _source_rows(candidate)}
+    if "booking" in kinds:
+        score += 25; reasons.append("usa plataforma de agendamento")
+    if "social" in kinds:
+        score += 15; reasons.append("tem perfil social")
+    followers = (candidate.get("instagram") or {}).get("followers") or 0
+    if followers >= 1000:
+        score += 20; reasons.append(f"{followers} seguidores")
+    if _facts(candidate, "phone"):
+        score += 15; reasons.append("telefone público")
+    return {"score": score, "reasons": reasons}
 
 
 def confidence_priority(candidate: dict, city: str) -> dict:

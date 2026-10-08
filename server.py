@@ -68,6 +68,15 @@ def settings(db):
     return json.loads(db.execute('SELECT data FROM settings WHERE id=1').fetchone()['data'])
 
 
+def rate_source(db, source, good):
+    """Remember whether the operator accepted or rejected what a site suggested."""
+    host = qualification._hostname(source)
+    if host:
+        cfg = settings(db)
+        cfg.setdefault('source_trust', {}).setdefault(host, [0, 0])[0 if good else 1] += 1
+        db.execute('UPDATE settings SET data=? WHERE id=1', (json.dumps(cfg),))
+
+
 def store_lead(db, lead):
     lead['revision'] = lead.get('revision', 0) + 1
     db.execute('INSERT OR REPLACE INTO leads VALUES (?, ?)', (lead['id'], json.dumps(lead, ensure_ascii=False)))
@@ -177,7 +186,7 @@ def make_preview(db, lead):
     event(db, lead['id'], f"{lead['name']}: demonstração gerada")
 
 
-DISCOVERY = discovery.DiscoveryService(connect, new_lead, store_lead, event)
+DISCOVERY = discovery.DiscoveryService(connect, new_lead, store_lead, event, settings)
 COMMERCE = commerce.CommerceService(connect, get_lead, new_lead, store_lead, event, settings, make_preview, preview_current)
 
 # Keep exported previews as demonstrations; paid publication uses final=True separately.
@@ -353,9 +362,12 @@ class Handler(BaseHTTPRequestHandler):
             jobs = [{k:v for k,v in job.items() if k not in ('results','candidates','_query_cache','seed_results','active_candidate')} | {'result_count':len(job['results'])} for job in recent]
             found = [result for job in recent for result in job['results']]
             real = [lead for lead in leads if not lead['demo']]
+            checked = [lead for lead in real if lead.get('discovery') and lead['website_state'] != 'unknown']
             funnel = {'researched': len(found), 'identity': sum((r.get('identity') or {}).get('status') == 'supported' for r in found),
                       'eligible': sum(r['site_filter']['eligible'] for r in found), 'imported': sum(bool(r.get('lead_id')) for r in found),
-                      'confirmed': sum(any(f['verified'] for f in lead['facts']) for lead in real), 'preview': sum(lead['preview_current'] for lead in real)}
+                      'confirmed': sum(any(f['verified'] for f in lead['facts']) for lead in real), 'preview': sum(lead['preview_current'] for lead in real),
+                      # The operator's own check of digital presence is the measure of how often "no site" was wrong.
+                      'reviewed': len(checked), 'had_site': sum(lead['website_state'] == 'exists' for lead in checked)}
             commercial = COMMERCE.state()
             return self.reply(200, {'leads': leads, 'settings': cfg, 'events': events, 'search':search_status, 'search_jobs':jobs, 'research_funnel': funnel, 'commerce': commercial,
                 'integrations': {'discovery': search_status['available'], 'whatsapp': False, 'payment': False,
@@ -679,6 +691,9 @@ class Handler(BaseHTTPRequestHandler):
             facts = [f for f in lead['facts'] if f['id'] != data.get('fact_id')]
             if len(facts) == len(lead['facts']):
                 raise ValueError('Fonte não encontrada.')
+            for fact in lead['facts']:
+                if fact['id'] == data.get('fact_id') and not fact['verified'] and fact.get('origin') == 'automatic_search':
+                    rate_source(db, fact['source'], False)
             lead['facts'] = facts
             lead['content_version'] += 1
             lead['approval'] = None
@@ -692,6 +707,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Confira se a fonte corresponde ao nome desse comércio.')
             fact['verified'] = True
             fact['confirmed_at'] = now()
+            rate_source(db, fact['source'], True)
             lead['content_version'] += 1
             lead['approval'] = None
             lead['proposal'] = None
@@ -708,6 +724,7 @@ class Handler(BaseHTTPRequestHandler):
                 if (not fact['verified'] and (fact['field'], qualification._key(fact['field'], fact['value'])) in keys
                         and (fact['field'] != 'name' or fact['value'].casefold() == lead['name'].casefold())):
                     fact.update(verified=True, confirmed_at=now())
+                    rate_source(db, fact['source'], True)
                     changed += 1
             if not changed:
                 raise ValueError('Nenhuma sugestão tem duas fontes independentes em acordo.')

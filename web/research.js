@@ -72,7 +72,7 @@ function extendedFindings(info) {
 function researchFunnel(f) {
   if(!f||!f.researched)return '';
   const steps=[['pesquisados',f.researched],['identidade conferida',f.identity],['sem site',f.eligible],['importados',f.imported],['com dado confirmado',f.confirmed],['com prévia',f.preview]];
-  return `<section class="panel"><div class="panel-title"><h2>Funil das últimas pesquisas</h2></div><p>${steps.map(([label,n])=>`<strong>${n}</strong> ${label}`).join(' → ')}</p>${f.researched>=10&&!f.imported?'<p class="notice">Nenhum negócio importado nas últimas pesquisas. Confira as fontes e a regra de identidade.</p>':''}</section>`;
+  return `<section class="panel"><div class="panel-title"><h2>Funil das últimas pesquisas</h2></div><p>${steps.map(([label,n])=>`<strong>${n}</strong> ${label}`).join(' → ')}</p>${f.reviewed?`<p class="field-help">Presença digital conferida por você em ${f.reviewed} cadastros pesquisados; ${f.had_site} já tinham site (erro da pesquisa).</p>`:''}${f.researched>=10&&!f.imported?'<p class="notice">Nenhum negócio importado nas últimas pesquisas. Confira as fontes e a regra de identidade.</p>':''}</section>`;
 }
 
 function discoveryPage() {
@@ -91,7 +91,7 @@ function discoveryPage() {
         <label>Orçamento de consultas<input name="max_queries" type="number" min="10" max="500" value="60" required></label>
         <label class="checkbox-line"><input type="checkbox" name="force_refresh"> Ignorar evidências reaproveitáveis e consultar as fontes novamente</label>
         <fieldset class="source-options"><legend>Fontes da pesquisa</legend>${Object.entries(sourceLabels).map(([value,label])=>`<label><input type="checkbox" name="sources" value="${value}" checked ${value==='web'?'disabled':''}><span>${label}<small>${value==='web'?'Obrigatória para verificar site próprio':value==='maps'?(state.search?.maps_api?'Places API e referências públicas':'Referências públicas indexadas'):'Perfis públicos indexados'}</small></span></label>`).join('')}</fieldset>
-        <label class="checkbox-line"><input type="checkbox" name="use_registry" checked> Começar pelo cadastro oficial de empresas (CNPJ) quando houver</label>
+        <label class="checkbox-line"><input type="checkbox" name="use_registry" checked> Começar pelo cadastro oficial (CNPJ) e pelos perfis de agendamento</label>
         <label class="checkbox-line"><input type="checkbox" name="probe_domains" checked> Conferir diretamente os endereços de site prováveis</label>
         <label class="checkbox-line"><input type="checkbox" name="auto_import" checked> Adicionar os resultados ao painel automaticamente</label>
         <p class="field-help">Mais páginas aumentam o tempo de pesquisa. Informações encontradas entram como sugestões pendentes.</p>

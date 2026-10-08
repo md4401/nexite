@@ -41,6 +41,25 @@ Quando `datasets/<cidade>.csv` existe, a pesquisa agendada parte dele em vez de 
 
 Um negócio vindo do cadastro tem a identidade aceita pelo próprio registro, com confiança alta, e dispensa a consulta de identidade. A ordem é: bairro pedido primeiro, depois os mais antigos. Negócios já pesquisados ou cadastrados não se repetem. Esgotado o extrato, a pesquisa volta a procurar na web. Em uma amostra de um décimo da base de setembro de 2026, só 14 de 212 registros ativos do ramo em Osasco tinham nome fantasia; os demais (em geral MEIs) não aparecem no extrato e continuam dependendo da busca na web. Nome, endereço e telefone do cadastro entram como sugestões pendentes, como qualquer outra fonte.
 
+## Perfis de agendamento como ponto de partida
+
+Depois do cadastro oficial, a pesquisa completa o lote com perfis da listagem de barbearias da cidade no Booksy (hoje só Osasco está mapeada em `BOOKING_LISTINGS`). O perfil é mantido pelo próprio negócio e traz endereço, horários, serviços e telefone; por isso um perfil lido sustenta a identidade mesmo com nome curto. Em um lote real de quatro perfis no ambiente local, três foram importados como sugestão. A plataforma publica no perfil um endereço de site presumido que muitas vezes não existe: um link para domínio inexistente deixa de contar como possível site.
+
+## Sinais do negócio e do site
+
+- **Sinais comerciais:** anos de CNPJ ativo, uso de plataforma de agendamento, perfil social, seguidores (quando a API do Instagram está configurada) e telefone público. Aparecem no motivo da prioridade; não estimam capacidade de pagamento.
+- **Site com problemas:** quando há site confirmado ou possível, a pesquisa registra sinais simples (sem HTTPS, sem versão para celular, em construção, quase sem conteúdo, fora do ar). O negócio continua fora da lista de "sem site"; a informação serve para uma oferta futura de reforma de site.
+- **Retorno do operador:** confirmar uma sugestão conta a favor do site de origem; remover uma sugestão automática não confirmada conta contra. Um site com três ou mais rejeições e mais rejeições que confirmações deixa de valer como evidência de identidade por listagem.
+- **Medida de acerto:** o funil no painel mostra em quantos cadastros pesquisados você conferiu a presença digital e em quantos havia site, que é o erro real da pesquisa.
+
+## Fontes opcionais com chave
+
+Ficam desligadas até a chave existir nas variáveis privadas (`.env.example` lista os nomes). Foram testadas apenas com respostas simuladas; nenhuma foi exercitada contra o serviço real.
+
+- `BRAVE_SEARCH_API_KEY`: busca paga usada só quando o provedor gratuito falha.
+- `ANTHROPIC_API_KEY`: um modelo lê a página quando os padrões fixos não acharam endereço ou serviços. Só entra o que estiver literalmente no texto da página; o resultado continua sendo sugestão pendente.
+- `INSTAGRAM_ACCESS_TOKEN` e `INSTAGRAM_USER_ID`: leitura do perfil comercial pela API oficial (bio, site e seguidores). O perfil passa a valer como fonte própria lida.
+
 ## Conferência direta de domínios
 
 Além das duas consultas de busca, a pesquisa testa até oito endereços prováveis montados a partir do nome (por exemplo `navalhadeouro.com.br` e `.com`). Para `.com.br`, consulta o registro.br: domínio livre conta como conferido; domínio registrado no mesmo CNPJ do negócio confirma site próprio; domínio de outro titular só conta se a página publicada for sobre o negócio na cidade, e nesse caso vira "possível site" para conferência. Se o registro.br estiver indisponível, a conferência é interrompida sem alterar o resultado das consultas.
