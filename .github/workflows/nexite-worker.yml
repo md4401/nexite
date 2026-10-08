@@ -24,7 +24,7 @@ jobs:
           curl --fail --silent --show-error --max-time 240 \
             --output "$RUNNER_TEMP/nexite-worker-response.json" \
             --header "Authorization: Bearer ${NEXITE_CRON_SECRET}" \
-            "https://nexite-mdinizmarques1-6271s-projects.vercel.app/api/cron"
+            "https://agendaiclinica.com/api/cron"
           python - <<'PY'
           import json
           import os
