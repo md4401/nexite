@@ -177,6 +177,17 @@ class ReviewFixTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Não há serviços'):
             self.act(lead['id'], 'confirm-menu')
 
+    def test_customer_portal_shows_the_phone_the_way_people_write_it(self):
+        import commerce
+        self.assertEqual(commerce.pretty_phone('5511988887777'), '(11) 98888-7777')
+        self.assertEqual(commerce.pretty_phone('1133334444'), '(11) 3333-4444')
+        self.assertEqual(commerce.pretty_phone('ramal 12'), 'ramal 12')
+        path = server.COMMERCE.intake({'name': 'Barbearia do Portal', 'person': 'Cliente Teste', 'phone': '11 98888-7777',
+                                       'address': 'Rua de Teste, 100', 'services': 'Corte', 'consent': True, 'no_site': True})['path']
+        page = commerce.portal_page(server.COMMERCE, path.removeprefix('/cliente/'))
+        self.assertIn('(11) 98888-7777', page)
+        self.assertNotIn('5511988887777', page)
+
 
 if __name__ == '__main__':
     unittest.main()

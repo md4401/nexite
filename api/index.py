@@ -44,7 +44,7 @@ def tick():
             else:
                 request = None
         if request:
-            server.DISCOVERY.start(request)
+            server.DISCOVERY.start_scheduled(request)
     research = server.DISCOVERY.run_cloud_once(max_seconds=min(150, max(1, deadline - time.monotonic())))
     return {'ok': True, 'tasks': tasks, 'research': research}
 

@@ -386,7 +386,7 @@ def maps_details(place_id):
         raise ValueError(f'Detalhes do Google Maps indisponíveis ({type(exc).__name__}). Confira a configuração.') from None
 
 
-def listing_seeds(city, segment, known, limit):
+def listing_seeds(city, segment, known, limit, warnings=None):
     """Businesses listed on a booking platform for the city: active, reachable and usually without a site of their own."""
     found, names = [], set()
     for base, parameter, pattern, kind in LISTINGS.get((research_quality._city_key(city), registry.segment_key(segment)), ()) if limit > 0 else ():
@@ -396,6 +396,9 @@ def listing_seeds(city, segment, known, limit):
                 break
             links = list(dict.fromkeys(re.findall(pattern, fetch_public(url)[0])))
             if not links:
+                if page == 1 and warnings is not None:
+                    # A listing never has an empty first page; the site most likely changed its link format.
+                    warnings.append(f'{kind}: a listagem em {domain(base)} não trouxe nenhuma entrada; o formato da página pode ter mudado.')
                 break
             for path in links:
                 link = clean_url(urljoin(base, path))
@@ -1095,6 +1098,24 @@ class DiscoveryService:
                 stop=RUNNING.setdefault(job['id'],threading.Event())
             self.run(job,stop)
 
+    def start_scheduled(self, request):
+        """The scheduled run: re-check inconclusive results whose evidence expired, otherwise research new businesses."""
+        expired = datetime.now(timezone.utc) - research_efficiency.SNAPSHOT_TTL
+        for stored in reversed(self.jobs(full=True)):  # oldest first
+            if stored.get('workflow_version') != 2 or stored.get('status') not in ('completed', 'empty') or stored.get('lead_id'):
+                continue
+            for result in self.read(stored['id'])['results']:
+                try:
+                    seen = datetime.fromisoformat(str(result.get('researched_at') or stored['created_at']))
+                except ValueError:
+                    continue
+                if result['site_filter']['status'] == 'unresolved' and seen.replace(tzinfo=seen.tzinfo or timezone.utc) < expired:
+                    try:
+                        return self.resume(stored['id'])
+                    except ValueError:
+                        break  # nothing to retry there after all; try the next stored research
+        return self.start(request)
+
     def resume(self, job_id):
         with RUN_LOCK:
             if not service_status()['available']:
@@ -1413,7 +1434,7 @@ class DiscoveryService:
                     pages.update(clean_url(source.get('url', '')) for source in result.get('sources', []))
         seeds = registry.seeds(job['city'], job['segment'], job.get('neighborhood', ''), numbers - {''}, job['limit'])
         try:
-            seeds += listing_seeds(job['city'], job['segment'], pages, job['limit'] - len(seeds))
+            seeds += listing_seeds(job['city'], job['segment'], pages, job['limit'] - len(seeds), job['warnings'])
         except (OSError, ValueError):
             job['warnings'].append('Listagem de agendamento indisponível; a pesquisa seguiu pelas outras fontes.')
         return seeds

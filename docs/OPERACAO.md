@@ -90,3 +90,10 @@ Para restaurar, pare o servidor primeiro. O destino também precisa ainda não e
 ```
 
 Depois de conferir a restauração, mova o banco escolhido para o caminho de operação com o servidor parado. A ferramenta não renomeia o banco ativo nem decide qual cópia deve ser usada.
+
+## Cópia externa e restauração
+
+- O workflow `backup.yml` exporta todas as tabelas em JSON toda semana como artefato privado do repositório por 30 dias. Ele lê o banco com a URL guardada no segredo `NEXITE_DATABASE_URL` do GitHub.
+- **A URL do banco existe em dois lugares:** nas variáveis privadas da Vercel e nesse segredo do GitHub. Ao trocar a senha da role `nexite_app`, atualize os dois; se só a Vercel for atualizada, a cópia semanal falha.
+- Para exercitar a restauração sem tocar na produção: baixe o artefato (`gh run download <execução> -D copia`) e rode `python tools/restore_check.py --backup copia/<pasta>`. A ferramenta reconstrói a cópia num banco temporário e lê os dados pelo próprio aplicativo. Exercitado em 8 de outubro de 2026 com a primeira cópia: 13 tabelas, 19 cadastros e 16 pesquisas legíveis.
+- O artefato contém telefones de quem preencheu o formulário. Quem tem acesso ao repositório tem acesso à cópia.

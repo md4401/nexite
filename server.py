@@ -236,7 +236,7 @@ def start_background_operations():
                         cfg['next_research_at'] = scheduled['next_at']
                         cfg.pop('live', None)
                         db.execute('UPDATE commerce_config SET data=? WHERE id=1', (json.dumps(cfg),))
-                    DISCOVERY.start(scheduled['request'])
+                    DISCOVERY.start_scheduled(scheduled['request'])
             except Exception:
                 with connect() as db:
                     COMMERCE.exception(db, None, 'Pesquisa agendada não iniciada; conferir fila e configuração.')
@@ -372,6 +372,7 @@ class Handler(BaseHTTPRequestHandler):
                       # The operator's own check of digital presence is the measure of how often "no site" was wrong.
                       'reviewed': len(checked), 'had_site': sum(lead['website_state'] == 'exists' for lead in checked),
                       # Registry businesses still to research; when it reaches zero the batches fall back to listings and word search.
+                      'registry_month': registry.month(cfg['city'], cfg['segment']),
                       'registry_left': len(registry.seeds(cfg['city'], cfg['segment'], skip={n for n in (
                           research_quality._registry_number(item) for item in real + found) if n}, limit=10**6))}
             commercial = COMMERCE.state()

@@ -188,6 +188,24 @@ class RegistryTests(unittest.TestCase):
         seeds = [(seed['name'], seed['registry']['cnpj']) for seed in registry.seeds('Osasco', 'Barbearias', limit=9)]
         # Same name at another address is another unit and stays; the re-registration at the same door does not.
         self.assertEqual([number for name, number in seeds if name == 'Barbearia Navalha De Ouro'], ['11111111000101', '66666666000106'])
+        # Once the door was researched under one number, the other number of the same door is not offered either.
+        again = [seed['registry']['cnpj'] for seed in registry.seeds('Osasco', 'Barbearias', skip={'55555555000105'}, limit=9)]
+        self.assertNotIn('11111111000101', again)
+        self.assertIn('66666666000106', again)
+
+    def test_scheduled_run_rechecks_expired_inconclusive_results_before_new_ones(self):
+        fresh = self.research(neighborhood='Centro', mentioned=False)
+        self.assertEqual(fresh['results'][0]['site_filter']['status'], 'unresolved')
+        request = {'city': 'Osasco', 'segment': 'Barbearias', 'limit': 1, 'use_registry': True, 'sources': ['web']}
+        with patch('discovery.service_status', return_value={'available': True}), patch.object(self.service, 'ensure_worker'):
+            # Evidence still valid: the day's run goes to a business not researched yet.
+            self.assertNotEqual(self.service.start_scheduled(request)['id'], fresh['id'])
+            stored = self.service.read(fresh['id'])
+            stored['results'][0]['researched_at'] = '2026-01-01T00:00:00+00:00'
+            with server.connect() as db:
+                self.service.save(db, stored)
+            retried = self.service.start_scheduled(request)
+        self.assertEqual((retried['id'], retried['status'], retried.get('retry_mode')), (fresh['id'], 'queued', True))
 
     def test_domain_labels_need_a_distinctive_name(self):
         self.assertEqual(discovery.domain_labels('Barbearia Navalha de Ouro'),

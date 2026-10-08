@@ -72,7 +72,7 @@ function extendedFindings(info) {
 function researchFunnel(f) {
   if(!f||!f.researched)return '';
   const steps=[['pesquisados',f.researched],['identidade conferida',f.identity],['sem site',f.eligible],['importados',f.imported],['com dado confirmado',f.confirmed],['com prévia',f.preview]];
-  const left=Number.isInteger(f.registry_left)?`<p class="field-help">${f.registry_left===0?'O cadastro oficial desta cidade e segmento se esgotou; os próximos lotes usam listagens e busca por palavras.':`Restam ${f.registry_left} negócios do cadastro oficial para pesquisar.`}</p>`:'';
+  const left=Number.isInteger(f.registry_left)?`<p class="field-help">${f.registry_left===0?'O cadastro oficial desta cidade e segmento se esgotou; os próximos lotes usam listagens e busca por palavras.':`Restam ${f.registry_left} negócios do cadastro oficial para pesquisar.`}${(m=>{if(!m)return '';const [y,mo]=m.split('-').map(Number),now=new Date(),age=(now.getFullYear()-y)*12+now.getMonth()+1-mo;return ` Extrato da base de ${esc(m)}${age>2?' — com mais de dois meses; rode o workflow de extrato para atualizar':''}.`;})(f.registry_month)}</p>`:'';
   return `<section class="panel"><div class="panel-title"><h2>Funil das últimas pesquisas</h2></div><div class="disclosure-body"><p>${steps.map(([label,n])=>`<strong>${n}</strong> ${label}`).join(' → ')}</p>${f.reviewed?`<p class="field-help">Presença digital conferida por você em ${f.reviewed} cadastros pesquisados; ${f.had_site} já tinham site (erro da pesquisa).</p>`:''}${f.researched>=10&&!f.imported?'<p class="notice">Nenhum negócio importado nas últimas pesquisas. Confira as fontes e a regra de identidade.</p>':''}${left}</div></section>`;
 }
 

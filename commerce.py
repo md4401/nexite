@@ -598,6 +598,12 @@ class CommerceService:
                     self.enqueue(db, lead, 'checkout')
 
 
+def pretty_phone(value):
+    digits = re.sub(r'\D', '', str(value))
+    digits = digits[2:] if digits.startswith('55') and len(digits) in (12, 13) else digits
+    return f'({digits[:2]}) {digits[2:-4]}-{digits[-4:]}' if len(digits) in (10, 11) else str(value)
+
+
 def page(title, content):
     return '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><link rel="icon" href="data:,"><title>' + html.escape(title) + '</title><style>:root{color-scheme:dark}body{margin:0;background:#000;color:#fff;font:16px/1.6 system-ui}main{max-width:680px;margin:40px auto;padding:24px}h1{line-height:1.15}label{display:block;margin:16px 0}input,textarea,button{font:inherit;box-sizing:border-box;padding:12px;border:1px solid #1f5a30;border-radius:8px;width:100%;background:#000;color:#fff}input[type=checkbox]{width:auto;accent-color:#00ff41}button,.button{background:#00ff41;color:#000;font-weight:600;padding:12px 20px;display:inline-block;border-radius:8px}a{color:#00ff41}small{display:block;color:#ffffffa8}.notice{background:#0a0a0a;border:1px solid #16321e;padding:20px;border-radius:12px}iframe{width:100%;height:520px;border:1px solid #1f5a30}</style><main><small>NEXITE · Sites para barbearias de Osasco</small><h1>' + html.escape(title) + '</h1>' + content + '</main></html>'
 
@@ -623,7 +629,7 @@ def portal_page(service, token):
             body += '<div class="notice"><p>Confirme seu telefone enviando a mensagem preparada para a Nexite.</p><a href="' + esc(link) + '">Confirmar pelo WhatsApp ↗</a></div>'
         else:
             body += '<div class="notice">Seu cadastro foi recebido. A Nexite vai confirmar seus dados pelo telefone informado antes de gerar a demonstração. Nenhuma mensagem automática foi enviada.</div>'
-    body += '<h2>Seus dados</h2><ul>' + ''.join('<li>' + esc(f['value']) + (' · aguardando confirmação' if not f.get('verified') else '') + '</li>' for f in lead['facts']) + '</ul>'
+    body += '<h2>Seus dados</h2><ul>' + ''.join('<li>' + esc(pretty_phone(f['value']) if f['field'] == 'phone' else f['value']) + (' · aguardando confirmação' if not f.get('verified') else '') + '</li>' for f in lead['facts']) + '</ul>'
     if issues:
         body += '<p>Estamos aguardando a conferência dos dados antes de gerar a demonstração.</p>'
     elif service.preview_current(lead):

@@ -379,6 +379,24 @@ Nenhum dos 27 pontos acima foi corrigido; estão apenas registrados. Ordem suger
 
 O agendamento horário do GitHub disparou uma única vez em cerca de nove horas e meia (conferido às 10:59 UTC de 8 de outubro); as quatro chamadas diárias da Vercel seguem sendo a garantia.
 
+### Estado dos pontos adicionais após as duas primeiras levas
+
+Publicado em 8 de outubro de 2026 (commits `de1f015` e seguinte). Estes estados substituem os das três tabelas acima para as linhas citadas.
+
+| Ponto | Estado |
+|---|---|
+| Nome exibido ruim e sem como renomear | **Sim.** Botão "Corrigir nome"; a confirmação do nome volta a ficar pendente. |
+| Mesmo nome fantasia com CNPJs diferentes | **Sim para o mesmo endereço.** Registros repetidos na mesma porta viram uma semente; a porta já pesquisada não volta sob o outro CNPJ. Endereços diferentes continuam como unidades separadas. |
+| Serviços do cardápio confirmados um a um | **Sim.** "Conferi o perfil" confirma de uma vez os serviços do perfil mantido pelo negócio. |
+| Listagem que passa a vir vazia | **Sim.** A pesquisa registra um aviso quando a primeira página de uma listagem não traz nenhuma entrada. |
+| Fontes de partida finitas | **Parcial.** O funil mostra quantos negócios do cadastro restam, e a pesquisa agendada repesquisa primeiro os inconclusivos cuja evidência venceu. Cidades vizinhas e contador das listagens não existem. |
+| Extrato do cadastro vencido | **Sim.** O funil mostra o mês da base e avisa quando passa de dois meses. |
+| Negócio só com redes sociais sem serviços | **Parcial.** O cartão diz o que falta para a prévia; o portal ainda não pede os dados ao responsável. |
+| Pet shops importados não chegam à prévia | **Parcial.** O cartão avisa que o segmento é só pesquisa. |
+| Telefone sem formatação no portal | **Sim.** |
+| Cópia semanal nunca restaurada | **Sim para o exercício.** `tools/restore_check.py` reconstruiu a primeira cópia real num banco temporário. Prazo de retenção e acesso continuam sem definição. |
+| URL do banco em dois lugares | **Sim, documentado** em `OPERACAO.md`. |
+
 ## Referências externas conferidas nesta atualização
 
 - **WhatsApp:** a [política oficial de mensagens](https://whatsappbusiness.com/policy/) exige permissão para contato, templates aprovados para início de conversa e para mensagens fora da janela de atendimento de 24 horas; também exige um caminho claro de escalonamento. Essa consulta verifica a regra do serviço, não a liberação da conta Nexite.
