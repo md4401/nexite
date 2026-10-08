@@ -50,4 +50,5 @@ node_modules/
 
 # Generated distribution archives.
 *.zip
+/archives/
 .neon

@@ -7,6 +7,8 @@ const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
 const output = path.join(root, 'test-output');
 fs.mkdirSync(output, {recursive:true});
+const reports = path.join(root, 'reports');
+fs.mkdirSync(reports, {recursive:true});
 const dbFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'vitrine-browser-'));
 const server = spawn(process.env.VITRINE_PYTHON || 'python', [process.env.VITRINE_SERVER_SCRIPT || 'server.py','--port','0'], {
   cwd:root, env:{...process.env, VITRINE_DB:path.join(dbFolder,'audit.sqlite3')}, windowsHide:true,
@@ -198,6 +200,6 @@ async function screenshot(page,name) {
   if(browser)await browser.close();
   server.kill();
   await new Promise(resolve=>server.exitCode!==null?resolve():server.once('exit',resolve));
-  fs.writeFileSync(path.join(root,'audit-report.json'),JSON.stringify(report,null,2));
-  console.log(JSON.stringify({passed:report.passed,checks:report.checks.length,errors:report.errors,failure:report.failure,report:path.join(root,'audit-report.json')},null,2));
+  fs.writeFileSync(path.join(reports,'audit-report.json'),JSON.stringify(report,null,2));
+  console.log(JSON.stringify({passed:report.passed,checks:report.checks.length,errors:report.errors,failure:report.failure,report:path.join(reports,'audit-report.json')},null,2));
 });

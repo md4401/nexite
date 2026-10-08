@@ -3,6 +3,7 @@ const {spawn}=require('node:child_process');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'vitrine-search-audit-'));
 const output=path.join(root,'test-output');fs.mkdirSync(output,{recursive:true});
+const reports=path.join(root,'reports');fs.mkdirSync(reports,{recursive:true});
 const server=spawn(process.env.VITRINE_PYTHON||'python',['tests/fixture_server.py','--port','0'],{cwd:root,env:{...process.env,VITRINE_DB:path.join(tmp,'test.sqlite3')},windowsHide:true});
 const report={fixture:true,checks:[],errors:[],viewports:[]};let browser;
 (async()=>{
@@ -100,4 +101,4 @@ const report={fixture:true,checks:[],errors:[],viewports:[]};let browser;
     report.checks.push(`${segment}: hidden from opportunities and not automatically imported`);
   }
   assert.deepEqual(report.errors,[]);report.passed=true;
-})().catch(e=>{report.passed=false;report.failure=e.stack;process.exitCode=1;}).finally(async()=>{if(browser)await browser.close();server.kill();await new Promise(r=>server.exitCode!==null?r():server.once('exit',r));fs.writeFileSync(path.join(root,'discovery-audit.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));});
+})().catch(e=>{report.passed=false;report.failure=e.stack;process.exitCode=1;}).finally(async()=>{if(browser)await browser.close();server.kill();await new Promise(r=>server.exitCode!==null?r():server.once('exit',r));fs.writeFileSync(path.join(reports,'discovery-audit.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));});

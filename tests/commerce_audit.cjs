@@ -8,6 +8,8 @@ const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
 const output = path.join(root, 'test-output');
 fs.mkdirSync(output, {recursive:true});
+const reports = path.join(root, 'reports');
+fs.mkdirSync(reports, {recursive:true});
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'vitrine-commerce-audit-'));
 const dbPath = path.join(temporary, 'commerce-audit.sqlite3');
 const report = {mode:'isolated-commerce-fixture', checks:[], screenshots:[], errors:[], viewports:[]};
@@ -185,7 +187,7 @@ async function screenshot(page, name) {
   if (browser) await browser.close();
   child.kill();
   await new Promise(resolve => child.exitCode !== null ? resolve() : child.once('exit', resolve));
-  fs.writeFileSync(path.join(root, 'commerce-audit.json'), JSON.stringify(report, null, 2));
+  fs.writeFileSync(path.join(reports, 'commerce-audit.json'), JSON.stringify(report, null, 2));
   fs.rmSync(temporary, {recursive:true, force:true});
-  console.log(JSON.stringify({passed:report.passed, checks:report.checks.length, errors:report.errors, failure:report.failure, report:path.join(root, 'commerce-audit.json')}, null, 2));
+  console.log(JSON.stringify({passed:report.passed, checks:report.checks.length, errors:report.errors, failure:report.failure, report:path.join(reports, 'commerce-audit.json')}, null, 2));
 });

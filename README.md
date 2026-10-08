@@ -12,7 +12,26 @@ python -m venv .venv
 
 Abra http://127.0.0.1:8788 ou execute `Iniciar-Vitrine.cmd`. Os dados ficam em `data/vitrine.sqlite3`. A configuração privada opcional fica em `.env`, carregada sem executar comandos. Variáveis do processo têm prioridade. A chave do Maps cadastrada pelo painel passa a ser persistida nesse arquivo privado.
 
-**A produção está online na Vercel, conectada ao Neon; vendas reais seguem desativadas.** Há 16 leads no Neon após a migração e a primeira pesquisa; a cópia SQLite local foi preservada. Veja [NUVEM.md](NUVEM.md) para o estado da infraestrutura e [VALIDACAO.md](VALIDACAO.md) para os limites dos testes. A fila pode gerar prévias e registrar pendências; mensagens e checkout dependem de aprovação da oferta e credenciais reais. `.env`, banco de clientes e backups não fazem parte do ZIP de distribuição.
+**A produção está online na Vercel, conectada ao Neon; vendas reais seguem desativadas.** Há 16 leads no Neon após a migração e a primeira pesquisa; a cópia SQLite local foi preservada. Veja [NUVEM.md](docs/NUVEM.md) para o estado da infraestrutura e [VALIDACAO.md](docs/VALIDACAO.md) para os limites dos testes. A fila pode gerar prévias e registrar pendências; mensagens e checkout dependem de aprovação da oferta e credenciais reais. `.env`, banco de clientes e backups não fazem parte do ZIP de distribuição.
+
+## Organização da pasta
+
+Execute os comandos deste README e dos guias a partir da raiz do projeto.
+
+| Local | Conteúdo |
+|---|---|
+| Raiz | Backend Python, iniciador local, dependências e configurações de publicação. |
+| `web/` | Interface: páginas, estilos, scripts e ícone. |
+| `api/` | Entrada da aplicação na hospedagem. |
+| `docs/` | Guias, estado da implementação, validação e plano atual de prévias visuais. |
+| `migrations/` | Esquema SQL do banco PostgreSQL. Não é executado automaticamente ao iniciar a aplicação. |
+| `tests/` | Testes de backend e auditorias de navegador. |
+| `reports/` | Relatórios JSON das três auditorias de navegador. |
+| `test-output/` | Capturas de tela e demais evidências locais de testes; ignoradas pelo Git. |
+| `archives/` | Pacotes ZIP anteriores, preservados como arquivos históricos; ignorados pelo Git. |
+| `data/` e `backups/` | Banco local e cópias privadas; ignorados pelo Git. |
+
+As pastas ocultas de ferramentas, ambientes de dependências e arquivos privados de configuração permanecem em seus locais necessários. Os ZIPs históricos não são atualizados automaticamente com mudanças no projeto.
 
 ## Funcionalidades implementadas
 
@@ -62,7 +81,7 @@ Contatos encontrados na pesquisa não autorizam prospecção fria por WhatsApp. 
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Os testes usam bancos temporários e provedores simulados. As auditorias `tests/audit.cjs`, `tests/discovery_audit.cjs` e `tests/commerce_audit.cjs` usam Playwright externo apenas no desenvolvimento. Nenhum teste precisa enviar mensagens, pagar ou publicar fora do computador.
+Os testes usam bancos temporários e provedores simulados. As auditorias `tests/audit.cjs`, `tests/discovery_audit.cjs` e `tests/commerce_audit.cjs` usam Playwright externo apenas no desenvolvimento; gravam seus relatórios JSON em `reports/` e capturas em `test-output/`. Nenhum teste precisa enviar mensagens, pagar ou publicar fora do computador.
 
 ## Arquivos principais
 
@@ -73,5 +92,8 @@ Os testes usam bancos temporários e provedores simulados. As auditorias `tests/
 - `simulation.py`: fluxo isolado com provedores falsos.
 - `operations.py` / `envconfig.py`: backup, restauração, configuração e requisitos de produção.
 - `web/`: interface sem dependências de frontend.
-- `PLANO-AUTOMACAO.md`: planejamento completo; não equivale a funcionalidades concluídas.
-- `OPERACAO.md`: ativação e operação. `VALIDACAO.md`: evidências e limites dos testes.
+- [Estado da implementação](docs/STATUS-IMPLEMENTACAO.md): funcionalidades entregues e pendências atuais.
+- [Pesquisa](docs/PESQUISA.md): funcionamento e limites. [Guia de ativação](docs/GUIA-ATIVACAO.md): tarefas do responsável.
+- [Plano de prévias visuais](docs/PLANO-PREVIAS-VISUAIS.md): próximo trabalho para cores e fotos; ainda não implementado.
+- [Operação](docs/OPERACAO.md): ativação e manutenção. [Validação](docs/VALIDACAO.md): evidências e limites dos testes.
+- `migrations/schema.sql`: esquema PostgreSQL da aplicação.

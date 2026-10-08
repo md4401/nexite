@@ -3,7 +3,7 @@
 Verificação executada em 6 de outubro de 2026, em ambiente local.
 
 - **98 testes de backend passaram.** Pesquisa, qualificação, templates, fila, consentimento, portal, correções, snapshots de oferta, pagamento, reconciliação, status de mensagens, HTTP, configuração e backup/restauração. Inclui assinaturas Mercado Pago com timestamp em segundos e milissegundos. Saída em `test-output/backend-tests.txt`.
-- **52 verificações de navegador passaram**, sem erros registrados: 31 da interface existente, 14 da pesquisa com fixtures e 7 do fluxo comercial. Relatórios: `audit-report.json`, `discovery-audit.json` e `commerce-audit.json`.
+- **52 verificações de navegador passaram**, sem erros registrados: 31 da interface existente, 14 da pesquisa com fixtures e 7 do fluxo comercial. Relatórios: [interface](../reports/audit-report.json), [pesquisa](../reports/discovery-audit.json) e [comércio](../reports/commerce-audit.json).
 - Responsividade validada em **1440×1000 e 390×844**, incluindo páginas e controles comerciais sem transbordamento horizontal.
 - Formulário público testado em navegador com origem real da aplicação, validação nativa, token CSRF e redirecionamento ao portal. Nenhuma exceção de origem foi habilitada para o teste.
 - Simulação de oito etapas concluída com SQLite temporário e provedores falsos. Não há envio, checkout ou pagamento real na simulação. Também executada pelo painel local, preservando as oportunidades existentes.
@@ -61,4 +61,4 @@ A evolução funcional e as dependências estão em `STATUS-IMPLEMENTACAO.md` e 
 - Conferência assistida das referências públicas do lote encontrou evidência de diretórios/plataformas e dúvidas de unidade; isso não fornece rótulo definitivo sobre existência de site para esses cinco negócios. Não há denominador de oportunidades elegíveis para calcular precisão. A amostra conferida de 30 negócios e as metas de precisão/economia em produção continuam pendentes de validação; volume diário não foi ampliado.
 - A comparação sintética de quatro cenários contou 36 consultas no fluxo anterior contra 10 no novo. Os conjuntos reais do lote anterior e deste piloto são diferentes, portanto 55 contra 23 não constitui comparação controlada de economia.
 
-Evidências privadas em `test-output/research-v2-tests.txt`, `research-neon-v2-integration.json`, `research-v2-browser-audit.json`, `research-production-browser.json` e `research-v2-production-pilot.json`. Backup anterior em `backups/before-research-v2.json`. O relatório de implementação está em `IMPLEMENTACAO-PESQUISA.md`.
+Evidências privadas em `test-output/research-v2-tests.txt`, `research-neon-v2-integration.json`, `research-v2-browser-audit.json`, `research-production-browser.json` e `research-v2-production-pilot.json`. Backup anterior em `backups/before-research-v2.json`. O funcionamento da pesquisa está em `PESQUISA.md`; o estado geral e as pendências estão em `STATUS-IMPLEMENTACAO.md`.

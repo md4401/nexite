@@ -1,4 +1,4 @@
--- Nexite server-owned data schema. Apply with the Supabase SQL editor or psql
+-- Nexite server-owned data schema. Apply with the PostgreSQL SQL editor or psql
 -- as a project administrator. The login credential for nexite_app is provisioned
 -- separately and must be stored only in the Vercel server environment.
 
