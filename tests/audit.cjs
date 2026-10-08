@@ -86,7 +86,7 @@ async function screenshot(page,name) {
     await form.locator('[name=source]').fill('Fonte fictícia criada para o teste de navegador');
     await form.locator('[name=verified]').check();
     await form.getByRole('button',{name:'Adicionar informação'}).click();
-    await page.waitForFunction(n=>document.querySelectorAll('.fact').length===n,i+1);
+    await page.locator('.fact').nth(i).waitFor();  // waitForFunction is evaluated as a string, which the panel's CSP refuses
   }
   await page.getByRole('button',{name:'Gerar demonstração',exact:true}).click();
   await page.getByRole('link',{name:'Abrir demonstração'}).waitFor();
