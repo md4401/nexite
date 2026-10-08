@@ -170,7 +170,7 @@ function renderCollectedTable(results) {
     const {cells,extras,missing}=collectedRow(result);
     return `<tr><td><strong>${esc(result.name||'Negócio sem nome')}</strong><small>${esc(siteVerdict(result).label)}${result.lead_id?' · importado':''}</small></td>${cells.map(cell=>`<td>${cell?esc(cell):'<span class="muted">falta</span>'}</td>`).join('')}<td>${extras.length?esc(extras.join(' · ')):'<span class="muted">nada além do básico</span>'}</td><td>${missing.length?esc(missing.join(', ')):'nada essencial'}</td></tr>`;
   }).join('');
-  return `<details class="panel quiet-details" open><summary>Informações coletadas e informações que faltam (${results.length})</summary><div class="table-wrap"><table><thead><tr><th>Negócio</th>${collectedFields.map(([,label])=>`<th>${label}</th>`).join('')}<th>Também coletado</th><th>Falta</th></tr></thead><tbody>${rows}</tbody></table></div><p class="field-help">Tudo aqui é sugestão da pesquisa até você confirmar no cadastro. "Falta" lista o que nenhuma fonte trouxe.</p></details>`;
+  return `<details class="panel quiet-details" open><summary>Informações coletadas e informações que faltam (${results.length})</summary><div class="button-row"><button class="text-button" data-action="search-copy-table">Copiar tabela para planilha</button></div><div class="table-wrap"><table><thead><tr><th>Negócio</th>${collectedFields.map(([,label])=>`<th>${label}</th>`).join('')}<th>Também coletado</th><th>Falta</th></tr></thead><tbody>${rows}</tbody></table></div><p class="field-help">Tudo aqui é sugestão da pesquisa até você confirmar no cadastro. "Falta" lista o que nenhuma fonte trouxe.</p></details>`;
 }
 
 function renderSearchJob(job) {
@@ -222,6 +222,13 @@ async function selectSearchJob(id, updateHistory=true) {
 async function handleSearchAction(button) {
   const action=button.dataset.action;
   if(action==='search-new'){location.hash='discover';return;}
+  if(action==='search-copy-table'){
+    const clean=value=>String(value??'').replace(/[\t\n\r]+/g,' ');
+    const lines=[['Negócio','Situação do site',...collectedFields.map(([,label])=>label),'Também coletado','Falta'],
+      ...((searchJob&&searchJob.results)||[]).map(result=>{const row=collectedRow(result);return [result.name,siteVerdict(result).label,...row.cells.map(cell=>cell||''),row.extras.join(' · '),row.missing.join(', ')];})];
+    await navigator.clipboard.writeText(lines.map(line=>line.map(clean).join('\t')).join('\n'));
+    notify('Tabela copiada. Cole em uma planilha.');return;
+  }
   if(action==='search-filter-status'){
     const allowed=['all',...Object.keys(siteVerdictLabels)];
     searchStatusFilter=allowed.includes(button.dataset.status)?button.dataset.status:'all';

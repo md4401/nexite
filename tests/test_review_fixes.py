@@ -221,6 +221,26 @@ class ReviewFixTests(unittest.TestCase):
         with patch('discovery.cep_lookup', side_effect=OSError('down')):
             discovery.DiscoveryService.locate({'facts': [{'field': 'address', 'value': 'Rua A, 10, 01310-100'}], 'details': []}, 'Osasco')
 
+    def test_form_takes_hours_and_role_and_a_repeat_submission_keeps_one_request(self):
+        form = {'name': 'Barbearia Repetida', 'person': 'Cliente Teste', 'phone': '11 98888-7777', 'address': 'Rua de Teste, 100',
+                'services': 'Corte', 'hours': 'Terça a sábado, 9h às 19h', 'role': 'Gerente', 'consent': True, 'no_site': True}
+        first = server.COMMERCE.intake(dict(form))['path']
+        second = server.COMMERCE.intake({**form, 'name': ' barbearia  repetida ', 'role': 'Dono do mundo'})['path']
+        self.assertNotEqual(first, second)
+        with server.connect() as db:
+            leads = [json.loads(row['data']) for row in db.execute('SELECT data FROM leads')]
+            self.assertEqual(db.execute('SELECT COUNT(DISTINCT lead_id), COUNT(*) FROM commerce_portals').fetchone()[:2], (1, 2))
+        self.assertEqual(len(leads), 1)
+        self.assertEqual((leads[0]['intake']['role'], leads[0]['notes']), ('Gerente', 'Pedido pelo formulário por Cliente Teste (Gerente).'))
+        self.assertIn(('hours', 'Terça a sábado, 9h às 19h', False), [(f['field'], f['value'], f['verified']) for f in leads[0]['facts']])
+        # Another person's phone with the same shop name is still refused, as before.
+        with self.assertRaisesRegex(ValueError, 'já está cadastrado'):
+            server.COMMERCE.intake({**form, 'phone': '11 97777-6666'})
+        import commerce
+        page = commerce.intake_page('token')
+        self.assertIn('name="hours"', page)
+        self.assertIn('<option>Gerente</option>', page)
+
 
 if __name__ == '__main__':
     unittest.main()
