@@ -15,6 +15,7 @@ import json
 import re
 import tempfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib import request
@@ -96,13 +97,21 @@ def main():
     month = args.month or latest_month()
     code = city_code(month, args.city)
     first, last = (int(part) for part in args.files.split('-'))
-    found = {name: {} for name in SEGMENTS}
-    for index in range(first, last + 1):
+    def collect(index):
+        part = {name: {} for name in SEGMENTS}
         for row in rows(month, f'Estabelecimentos{index}.zip'):
             for name in segments(row, code, args.uf):
                 item = record(row)
-                found[name][item['cnpj']] = item
-        print(f'Estabelecimentos{index}: ' + ', '.join(f'{name} {len(items)}' for name, items in found.items()), flush=True)
+                part[name][item['cnpj']] = item
+        print(f'Estabelecimentos{index}: ' + ', '.join(f'{name} {len(items)}' for name, items in part.items()), flush=True)
+        return part
+
+    # The share serves each connection slowly (the first archive alone took 45 minutes), so fetch several at once.
+    found = {name: {} for name in SEGMENTS}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for part in pool.map(collect, range(first, last + 1)):
+            for name, items in part.items():
+                found[name].update(items)
     args.out.mkdir(parents=True, exist_ok=True)
     for name, items in found.items():
         target = args.out / f'{args.city.lower()}-{name}.csv'
