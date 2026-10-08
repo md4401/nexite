@@ -12,7 +12,7 @@ python -m venv .venv
 
 Abra http://127.0.0.1:8788 ou execute `Iniciar-Vitrine.cmd`. Os dados ficam em `data/vitrine.sqlite3`. A configuração privada opcional fica em `.env`, carregada sem executar comandos. Variáveis do processo têm prioridade. A chave do Maps cadastrada pelo painel passa a ser persistida nesse arquivo privado.
 
-**A operação em nuvem aguarda a criação e validação de um projeto Neon PostgreSQL Free; vendas reais seguem desativadas.** O projeto Vercel está preparado, mas faltam banco/credenciais e configuração de produção. A fila local pode gerar prévias e registrar pendências; enviar mensagens e criar checkout exige habilitação explícita, oferta aprovada, credenciais e endereço público. Veja [NUVEM.md](NUVEM.md) para o estado da infraestrutura e [OPERACAO.md](OPERACAO.md) para ativação e backups. `.env`, banco de clientes e backups não fazem parte do ZIP de distribuição.
+**A operação em nuvem aguarda a migração e conexão ao projeto Neon já vinculado; vendas reais seguem desativadas.** O projeto Vercel está preparado, mas faltam banco/credenciais e configuração de produção. A fila local pode gerar prévias e registrar pendências; enviar mensagens e criar checkout exige habilitação explícita, oferta aprovada, credenciais e endereço público. Veja [NUVEM.md](NUVEM.md) para o estado da infraestrutura e [OPERACAO.md](OPERACAO.md) para ativação e backups. `.env`, banco de clientes e backups não fazem parte do ZIP de distribuição.
 
 ## Funcionalidades implementadas
 
