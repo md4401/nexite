@@ -2,7 +2,7 @@
 
 A aplicação está online na Vercel e conectada ao Neon `sparkling-lake-22429744`, branch `production`, usando a conexão pooled da role não proprietária `nexite_app`. O RLS com `FORCE` está ativo nas 14 tabelas. Foram migrados 14 leads; a primeira pesquisa concluída adicionou 2 e atualizou 1, totalizando 16. O SQLite local foi preservado.
 
-118 testes de backend locais e 30 testes de comércio no branch Neon temporário passaram. O branch temporário foi apagado; `production` e o branch preexistente `vercel-dev` continuam. A primeira execução manual do workflow horário `nexite-worker.yml` passou e uma retomada concluiu a pesquisa; a checagem final de conclusão do workflow segue pendente. O Cron Vercel continua como fallback diário.
+118 testes de backend locais e 30 testes de comércio no branch Neon temporário passaram. O branch temporário foi apagado; `production` e o branch preexistente `vercel-dev` continuam. A primeira execução manual e a retomada final do workflow horário `nexite-worker.yml` terminaram com sucesso. O Cron Vercel continua como fallback diário.
 
 A pesquisa diária está habilitada. A primeira execução leu 7 páginas em 55 consultas e encontrou 5 candidatos: 3 elegíveis para revisão humana, 2 excluídos por site próprio encontrado ou possível. O limite salvou progresso parcial; o resultado não é exaustivo.
 

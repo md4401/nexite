@@ -1,7 +1,7 @@
 # Estado da nuvem
 
 - Código privado: [GitHub `md4401/nexite`](https://github.com/md4401/nexite).
-- Produção online no endereço canônico [nexite-mdinizmarques1-6271s-projects.vercel.app](https://nexite-mdinizmarques1-6271s-projects.vercel.app). O primeiro build Vercel foi marcado READY; depois disso, saúde HTTP, rotas protegidas e navegador foram verificados conforme [VALIDACAO.md](VALIDACAO.md). Deploy automático a cada push ainda não foi confirmado.
+- Produção online no endereço canônico [nexite-mdinizmarques1-6271s-projects.vercel.app](https://nexite-mdinizmarques1-6271s-projects.vercel.app). O primeiro build Vercel foi marcado READY; depois disso, saúde HTTP, rotas protegidas e navegador foram verificados conforme [VALIDACAO.md](VALIDACAO.md). Deploy automático por Git confirmado: o commit `175d9b6` gerou uma publicação de produção READY com origem Git.
 - Senha do operador, chave de sessão, segredo do agendador e chave Maps foram instalados como variáveis privadas na Vercel. A senha local está em `.env.vercel`, ignorado pelo Git.
 - Banco de produção no Neon, projeto `sparkling-lake-22429744`, branch `production`. A aplicação usa a conexão PostgreSQL pooled da role `nexite_app`; migrações usam conexão direta. Foram migrados 14 leads; a pesquisa concluída adicionou 2 e atualizou 1, totalizando 16. A cópia SQLite local permanece inalterada.
 - `nexite_app` é role não proprietária, sem privilégios elevados; RLS com `FORCE` está ativo nas 14 tabelas. A migração e as consultas foram exercitadas em produção e em branch Neon temporário. O branch temporário foi removido após os testes.

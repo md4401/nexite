@@ -37,3 +37,9 @@ A evolução funcional e as dependências estão em `STATUS-IMPLEMENTACAO.md` e 
 - Google Maps respondeu HTTP 403 `PERMISSION_DENIED`; DDGS retornou 2 resultados. A pesquisa concluída usa os resultados disponíveis, que precisam de revisão antes de qualquer proposta.
 - `live=false` e `offer_approved=false`; as credenciais WhatsApp e Mercado Pago estão ausentes. Nenhuma mensagem real foi enviada e nenhum dinheiro foi movimentado. Os valores atuais do painel (R$ 497 de implantação e R$ 39 mensais) foram preservados, mas seguem sem aprovação do proprietário; os preços históricos do guia de ativação exigem confirmação.
 - O erro 403 anterior do conector ao ler logs/URL protegida da Vercel é histórico; as verificações HTTP e de navegador posteriores passaram.
+
+## Conferência final do painel online
+
+- Corrigidos os avisos de ambiente local em Configurações; o backend informa o banco realmente conectado e a disponibilidade da hospedagem. Sete testes HTTP/serverless passaram após essa alteração, e a sintaxe JavaScript foi validada.
+- A publicação automática por Git do commit `175d9b6` ficou READY. O painel de Configurações foi conferido na produção em 1440×1000 e 390×844: banco Postgres, hospedagem ativa, pesquisa ativa, 16 leads, vendas reais desativadas e oferta sem aprovação; nenhum erro, aviso local obsoleto ou transbordamento horizontal. Relatório: `test-output/production-settings-validation.json`.
+- Arquivos privados temporários com URLs de migração/validação foram removidos. `.env.vercel`, banco local e backups continuam privados e fora do Git.
