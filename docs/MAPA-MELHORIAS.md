@@ -4,7 +4,7 @@ Atualizado em **8 de outubro de 2026**, a partir do código local e dos registro
 
 **Como ler os estados:** **Sim** significa solução presente no código local; **Parcial** significa que parte existe, mas falta desenvolvimento, configuração ou validação; **Não** significa solução ainda não implementada. Uma solução implementada não está necessariamente publicada ou homologada nas contas reais. As pendências aparecem na própria célula.
 
-A última revisão documentada registrou 178 testes de backend e 52 verificações de navegador. Isso não comprova vendas reais nem cobre automaticamente alterações locais posteriores. Não houve nova consulta às contas externas para elaborar este documento. Os registros históricos de produção e da Meta podem estar desatualizados.
+A última revisão documentada registrou 191 testes de backend (commit `a61ee96`) e 52 verificações de navegador. Isso não comprova vendas reais nem cobre automaticamente alterações locais posteriores. As tabelas numeradas abaixo foram escritas sem consulta às contas externas; a seção "Atualização após publicação e uso real" registra o que foi conferido depois em produção e prevalece onde houver diferença. Os registros históricos da Meta podem estar desatualizados.
 
 ## 1. Mecanismo de pesquisa
 
@@ -122,9 +122,9 @@ A última revisão documentada registrou 178 testes de backend e 52 verificaçõ
 
 ## Ordem sugerida para resolver as pendências
 
-1. **Destravar a venda real:** decidir oferta e captação, resolver o canal WhatsApp, homologar pagamentos e confirmar o agendamento na hospedagem.
-2. **Melhorar o produto vendido:** implementar o kit visual, aplicar cores/fotos nos layouts, melhorar os caminhos de contato e garantir a exportação dos arquivos aprovados.
-3. **Validar um ciclo completo:** acompanhar um piloto real com limites definidos, conferir a entrega e registrar custos, falhas e conversão.
+1. **Destravar e comprovar a venda real:** decidir oferta e captação, resolver o canal WhatsApp, homologar pagamentos e confirmar o agendamento na hospedagem. Executar o primeiro ciclo acompanhado com HTML/ZIP e layouts atuais, se esse escopo for aceito na oferta; se fotos forem essenciais à oferta, concluir o kit mínimo antes da venda.
+2. **Melhorar o produto vendido:** usar o retorno do piloto para implementar o kit visual, aplicar cores/fotos nos layouts, melhorar os caminhos de contato e garantir a exportação dos arquivos aprovados.
+3. **Comprovar repetição e autonomia:** repetir o ciclo com limites definidos, conferir a entrega e registrar custos, falhas, conversão e intervenções humanas.
 4. **Ampliar somente após evidência:** automatizar domínio/hospedagem, recorrência e novos segmentos conforme a oferta e os resultados.
 
 ## Arquivos usados como referência
@@ -137,3 +137,230 @@ A última revisão documentada registrou 178 testes de backend e 52 verificaçõ
 - Código local: `discovery.py`, `research_quality.py`, `qualification.py`, `site_factory.py`, `commerce.py`, `sales_assistant.py`, `server.py`, `research_schedule.py` e configurações de publicação.
 
 Atualize este arquivo quando uma solução for implementada ou homologada. Registrar a evidência evita marcar como concluído algo que apenas foi planejado ou configurado.
+
+## Levantamento ampliado — soluções propostas para os 83 pontos
+
+Esta seção substitui a lista isolada de problemas por tabelas com os mesmos 83 pontos, suas soluções propostas e o estado atual. As dez tabelas originais acima foram preservadas. **Planejamento não equivale a implementação:** nenhuma funcionalidade foi criada ou ativada nesta atualização.
+
+Critério de eficiência: reaproveitar o código atual, reduzir trabalho e custo por venda, resolver bloqueios reais antes de ampliar volume e validar resultados observáveis. Os estados abaixo se referem à solução da linha, incluindo o que ainda falta.
+
+### 1. Pesquisa de negócios
+
+| Problemas/pontos fracos | Soluções | A solução já foi implementada? |
+|---|---|---|
+| Dependência de provedores gratuitos sujeitos a bloqueios. | Reaproveitar cache, intervalo compartilhado e retentativas; acrescentar pausa crescente por falha e usar a alternativa paga apenas com teto de gasto. Medir custo por oportunidade aproveitável antes de aumentar volume. | **Parcial.** Cache, limites, retentativas e adaptador alternativo existem; pausa adaptativa e orçamento financeiro integrado faltam. |
+| Várias fontes compartilham a mesma busca, reduzindo a independência dos resultados. | Registrar a origem real da evidência e agrupar conteúdo repetido. Priorizar cadastro, perfil próprio lido e confirmação do responsável; não contar buscas em plataformas diferentes como provas independentes por padrão. | **Parcial.** Fontes e comparação existem; independência e agrupamento de conteúdo copiado não estão implementados. |
+| Cobertura limitada de cidades e segmentos. | Concluir primeiro o piloto de barbearias de Osasco; depois adicionar uma cidade ou segmento por vez, reaproveitando filtros, extratos e fila. Só ampliar após conferir uma amostra da nova cobertura. | **Parcial.** Cidade/segmento são configuráveis e há dois extratos; expansão comercial completa ainda falta. |
+| Cadastros oficiais podem estar desatualizados ou omitir pequenos negócios. | Guardar a data da base e da evidência de cada campo; usar o cadastro como ponto de partida e exigir sinal recente ou confirmação do responsável antes de apresentar dados como atuais. | **Parcial.** Origem, datas e sugestões existem; atualização por campo e verificação de atividade ainda não são completas. |
+| Risco de confundir homônimos, filiais e estabelecimentos que mudaram de endereço. | Manter os bloqueios existentes para CNPJ, Place ID e endereço conflitantes; reunir as divergências em uma única pendência de unidade, sem fusão automática quando faltar vínculo suficiente. | **Parcial.** Comparação e bloqueios existem; revisão unificada das divergências pode ser simplificada no painel. |
+| Sites com nomes diferentes, subdomínios ou páginas pouco indexadas podem passar despercebidos. | Reutilizar as duas verificações de site, os links de perfis e a leitura de páginas; preservar vínculo possível mesmo com domínio diferente. Conferir manualmente os casos ambíguos da amostra, sem adicionar buscas infinitas. | **Sim para os mecanismos básicos.** A cobertura real ainda precisa de avaliação. |
+| Perfis privados ou páginas que exigem login limitam a pesquisa. | Preservar referências acessíveis e marcar o que não foi lido; solicitar confirmação ou material ao interessado pelo portal quando necessário. Não tornar login/scraping de perfis privados uma dependência do produto. | **Parcial.** Avisos e referências existem; coleta complementar de material pelo portal falta. |
+| Falta de uma medida comprovada da precisão dos resultados. | Rotular inicialmente 30 negócios com identidade, unidade e situação do site, incluindo excluídos e inconclusivos. Separar acerto, falsa inclusão e falsa exclusão; repetir a avaliação após mudanças relevantes. | **Não.** A amostra ampliada conferida e suas métricas ainda não foram concluídas. |
+| Possibilidade de gastar muitas consultas em negócios com pouca chance de compra. | Fazer triagem barata de identidade e site antes do enriquecimento; aplicar os limites existentes por negócio e adiar kit visual pesado até haver oportunidade qualificada ou interesse registrado. Medir consultas desperdiçadas. | **Parcial.** Triagem e limites existem; custo por etapa e priorização por interesse ainda faltam. |
+
+### 2. Qualificação e informações
+
+| Problemas/pontos fracos | Soluções | A solução já foi implementada? |
+|---|---|---|
+| Informações iguais em vários diretórios podem ter sido copiadas da mesma fonte. | Comparar trechos e origem dos dados para reconhecer cópias; tratar concordância como auxílio à revisão e dar mais peso à fonte própria ou à confirmação do responsável, sem confirmação automática por número de domínios. | **Parcial.** Concordância e confirmação assistida existem; detecção de cópias ainda falta. |
+| Dados publicados podem estar antigos mesmo quando a página foi acessada recentemente. | Separar data de acesso de data da informação. Revalidar contato, horário e serviços antes da proposta; manter validade específica para a checagem de site e não atualizar a antiguidade do dado só porque foi relido. | **Parcial.** Datas e validade da checagem de site existem; política de atualização por campo falta. |
+| Confirmações manuais podem ser feitas sem conferência suficiente. | Mostrar valor e fonte juntos na confirmação, destacar divergências e registrar quem confirmou e quando. Reservar confirmação em conjunto aos valores equivalentes, sem esconder conflitos. | **Parcial.** Fontes, confirmação agrupada e eventos existem; revisão da experiência e registro explícito do responsável precisam ser conferidos/ampliados. |
+| Ausência de site não comprova interesse em contratar um. | Separar qualificação técnica de interesse comercial. Registrar interessado, sem interesse, já atendido e momento futuro; gerar proposta completa após sinal real de interesse, sem inferi-lo da ausência de site. | **Não.** Gestão explícita de interesse comercial ainda precisa ser conectada ao fluxo. |
+| Popularidade e avaliações não comprovam capacidade de pagamento. | Manter sinais públicos como ordenação de revisão; registrar respostas e vendas para avaliar quais sinais ajudam de verdade. Não criar previsão de renda ou modelo de compra sem dados rotulados suficientes. | **Parcial.** Sinais existem; avaliação comercial por resultado ainda falta. |
+| O negócio pode já estar contratando outro fornecedor. | Incluir uma pergunta curta sobre site em criação ou fornecedor já contratado na entrada do cliente. Guardar a declaração e interromper a proposta de primeiro site se ela deixar de fazer sentido. | **Não.** Declaração sobre fornecedor em contratação não faz parte do fluxo documentado. |
+| Dificuldade para identificar quem realmente decide a compra. | Pedir ao interessado nome e papel no negócio e confirmação de que pode aprovar a contratação; vincular essa pessoa à aprovação. Conferência humana apenas quando houver dúvida, sem pesquisar dados pessoais desnecessários. | **Parcial.** Pessoa e aprovação são registradas; papel e poder de aprovação ainda não são verificados de forma completa. |
+
+### 3. Cores, logo e fotos
+
+| Problemas/pontos fracos | Soluções | A solução já foi implementada? |
+|---|---|---|
+| O kit visual ainda não está implementado. | Adicionar um único kit visual ao JSON do cadastro, com referências estruturadas, origem, situação de uso e seleção. Reutilizar a pesquisa e a fila existentes, sem criar outro banco ou uma segunda fila. | **Parcial.** Referências de imagem existem; contrato, seleção e integração do kit ainda não. |
+| As cores predominantes de uma foto podem não representar a marca. | Extrair poucas cores de uma miniatura do logo ou arte oficial; apresentar a sugestão e aplicar tokens validados com contraste legível. Manter a paleta padrão quando a identidade não estiver confirmada. | **Não.** Extração e aplicação de paleta personalizada ainda estão planejadas. |
+| Fotos podem pertencer a outra unidade ou a outro estabelecimento. | Permitir escolher um logo, uma capa e até seis fotos numa área simples, com ordenar, remover e ajustar enquadramento. Selecionar automaticamente só candidatos adequados, mantendo aprovação da seleção. | **Não.** Seleção visual ainda não implementada. |
+| Logos podem estar pequenos, distorcidos ou com fundo inadequado. | Vincular cada imagem ao cadastro da unidade e à página de origem; bloquear seleção entre negócios e pedir confirmação quando houver dúvida de filial, fachada ou equipe. | **Não.** Isolamento e revisão específicos dos arquivos visuais ainda faltam. |
+| Imagens públicas podem não ter autorização de uso. | Priorizar arquivos fornecidos pelo responsável e materiais com uso autorizado registrado. Guardar a evidência de uso separada da identidade; referência pública sozinha não libera inclusão na entrega. | **Não.** Autorização e seleção de arquivos ainda precisam ser implementadas. |
+| Fotos podem ter baixa resolução, filtros excessivos ou marcas d’água. | Validar dimensões, formato real e qualidade mínima antes da seleção; corrigir orientação, gerar versões menores e impedir uso de foto pequena como capa. Arquivo inadequado vira pendência, não imagem ampliada artificialmente. | **Não.** Processamento e critérios de seleção ainda faltam. |
+| Falta de material visual suficiente para uma apresentação profissional. | Usar os layouts atuais sem fotos quando não houver material suficiente; pedir somente os arquivos essenciais ao interessado. Não gerar imagens que finjam mostrar a equipe, fachada ou serviços reais. | **Parcial.** Composição sem fotos existe; pedido/upload de material ainda falta. |
+| URLs externas podem expirar ou ter seu conteúdo substituído. | Processar apenas arquivos cujo tratamento seja permitido; guardar versões imutáveis por hash e congelar a seleção aprovada no pedido. Referências externas sem garantia de uso permanecem fora do ZIP final. | **Não.** Armazenamento e congelamento dos arquivos visuais ainda faltam. |
+
+### 4. Criação de prévias e sites
+
+| Problemas/pontos fracos | Soluções | A solução já foi implementada? |
+|---|---|---|
+| Apenas três layouts disponíveis. | Aproveitar os três layouts e variar componentes, tipografia e composição conforme os dados e fotos disponíveis. Criar um novo layout somente quando os atuais não atenderem um caso real do piloto. | **Parcial.** Três layouts existem; composição orientada ao kit ainda falta. |
+| Cores fixas e ausência de fotos personalizadas. | Integrar o mesmo kit visual aos três layouts, com tokens de cor, logo, capa e galeria opcionais. Processar os arquivos antes da renderização para manter a abertura da prévia rápida. | **Não.** Integração visual ainda não implementada. |
+| Textos de apresentação pouco específicos. | Montar apresentação curta com serviços, localização e diferenciais confirmados. Usar composição de texto por regras primeiro; extração por modelo pode ajudar a pesquisa, sem inventar conteúdo comercial. | **Parcial.** Fatos confirmados alimentam o site; apresentação específica ainda é limitada. |
+| Risco de os sites parecerem muito semelhantes entre si. | Variar apenas elementos que correspondam ao negócio: ordem dos serviços, destaque principal, fotos e chamada de ação. Evitar variação aleatória que aumenta manutenção sem melhorar a proposta. | **Parcial.** Dados e layout variam; organização personalizada e kit ainda faltam. |
+| Poucos caminhos diretos para contato e agendamento. | Adicionar uma chamada principal de contato/agendamento e rotas, apenas com destinos confirmados; reutilizar o telefone existente. Não transformar qualquer telefone automaticamente em WhatsApp válido. | **Parcial.** Telefone clicável existe; ações completas de contato, agenda e rotas ainda faltam. |
+| Fluxo de criação ainda concentrado em barbearias. | Manter barbearias como primeiro produto completo; depois extrair os textos e seções específicos para configuração de um segundo segmento. Reutilizar o renderer, sem duplicar a aplicação. | **Não para expansão completa.** a pesquisa já cobre outro segmento, mas qualificação e criação permanecem no piloto. |
+| Falta de edição visual simples de seções, imagens e enquadramento. | Criar controles simples para texto confirmado, ordem das seções, cores e seleção de imagens. Reutilizar o formulário atual e o versionamento; adiar editor de arrastar e soltar. | **Parcial.** Correções e troca de layout existem; controles de composição e imagens ainda faltam. |
+| Qualidade técnica não garante que o proprietário goste do resultado. | Coletar preferência de estilo com poucas escolhas e usar o portal para aprovação da prévia. Registrar o motivo da rejeição e ajustar a composição, sem tentar prever gosto apenas pelo segmento. | **Parcial.** Portal e aprovação existem; preferências e motivos de rejeição estruturados ainda faltam. |
+| Alterações solicitadas podem exigir mais trabalho do que o preço comporta. | Definir quantidade e tipo de revisões incluídas na oferta; agrupar solicitações e manter histórico por versão. Alterações fora do escopo exigem decisão explícita antes de novo trabalho. | **Parcial.** Correções/versionamento existem; escopo comercial e controle de revisões extras ainda faltam. |
+
+### 5. Captação e entrada de clientes
+
+| Problemas/pontos fracos | Soluções | A solução já foi implementada? |
+|---|---|---|
+| Não existe um canal comprovado de aquisição recorrente. | Testar um único canal de divulgação autorizado por vez, levando ao formulário ou à conversa iniciada pelo interessado. Registrar origem, custo e vendas; só aumentar investimento depois de comprovar retorno. | **Não como aquisição validada.** formulário existe; canal e resultado comercial ainda precisam de piloto. |
+| Encontrar um telefone não garante acesso ao proprietário. | Identificar o responsável no próprio atendimento e permitir que o contato encaminhe o convite ao decisor. Não enviar propostas automaticamente para qualquer número encontrado na pesquisa. | **Parcial.** Entrada e pessoa de contato existem; identificação comercial do decisor ainda falta. |
+| A proposta pode chegar em um momento sem interesse ou orçamento. | Perguntar interesse e prazo, permitir recusa e registrar quando faz sentido retomar. Não programar insistência por ausência de resposta nem reenviar indefinidamente. | **Parcial.** Revogação existe; interesse e prazo de retomada ainda não têm fluxo completo. |
+| Uma abordagem automática pode parecer genérica ou suspeita. | Usar identidade clara da Nexite e uma proposta curta com fatos conferidos, preço/escopo e prévia identificada. Personalizar poucas informações relevantes, sem linguagem que finja relacionamento anterior. | **Parcial.** Proposta e demonstração existem; abordagem de aquisição ainda precisa ser validada. |
+| O cliente pode não compreender o benefício de ter um site. | Apresentar o uso concreto do site: encontrar serviços, endereço e contato. Demonstrar esse caminho na prévia; não prometer posição no Google ou aumento de vendas sem evidência. | **Parcial.** Serviços/endereço existem; ações de conversão e mensagem comercial ainda precisam melhorar. |
+| A Nexite ainda pode ter pouca prova social para transmitir confiança. | Começar com exemplos claramente fictícios e, após entregas reais autorizadas, registrar portfólio e depoimentos autênticos. Não inventar clientes, avaliações ou resultados. | **Parcial.** Exemplos fictícios identificados existem; prova social real ainda precisa ser construída. |
+| Cadastros recebidos podem ser incompletos, falsos ou duplicados. | Reutilizar validação de campos e controles de requisição; conferir duplicidade por contato e negócio antes de abrir novo atendimento. Suspeitas ficam para revisão, sem apagar ou fundir cadastros automaticamente. | **Parcial.** Validação e deduplicação de pesquisa existem; revisão específica da entrada comercial precisa ser completada. |
+| O objetivo original de abordar automaticamente os negócios encontrados ainda não está conectado. | Conectar descoberta a uma proposta elegível e à aquisição de interessados com permissão registrada. Adicionar saída por template aprovado somente após validar o canal e os requisitos de contato; a lista pesquisada não é lista de envio liberada. | **Não para saída automática.** entrada já existe; aquisição e templates ainda faltam. |
+
+### 6. WhatsApp e atendimento
+
+| Problemas/pontos fracos | Soluções | A solução já foi implementada? |
+|---|---|---|
+| Funcionamento comercial do canal real ainda não comprovado. | Homologar o adaptador existente com um participante controlado: receber mensagem, responder, acompanhar entrega e revogar contato. Só habilitar operação real após registrar todos os resultados. | **Parcial.** Adaptador e testes simulados existem; homologação real não está comprovada. |
+| Dependência de permissões, disponibilidade e situação da conta externa. | Conferir conta e credenciais sem expor segredos; interromper envios em restrição de conta e mostrar a pendência ao operador. Preservar pedidos no portal e retomar somente após confirmar o canal. | **Parcial.** Estados/pendências existem; diagnóstico operacional e recuperação real ainda precisam ser validados. |
+| Atendimento limitado a intenções e respostas previstas. | Ampliar primeiro as intenções realmente observadas e usar o estado do pedido como contexto. Considerar modelo apenas para interpretar casos frequentes que as regras não cobrem, mantendo preço, cobrança e aprovação sob regras fixas. | **Parcial.** Regras e contexto existem; avaliação de cobertura e interpretação ampliada ainda faltam. |
+| Mensagens ambíguas podem receber respostas inadequadas. | Quando houver dúvida, fazer uma pergunta curta de esclarecimento; após repetição sem resolução, encaminhar ao humano. Não executar mudança comercial com base em interpretação incerta. | **Parcial.** Encaminhamento existe; esclarecimento com controle de tentativas ainda falta. |
+| Dificuldade para negociar objeções específicas. | Criar respostas curtas para objeções reais do piloto usando apenas escopo, preço e fatos aprovados. Desconto e exceção ficam para decisão humana até existir política comercial explícita. | **Parcial.** Respostas básicas existem; repertório de objeções e política de negociação ainda faltam. |
+| Ausência de início de conversa por templates no fluxo atual. | Implementar poucos templates para casos necessários, verificar aprovação e permissão antes do envio e medir bloqueios/custo. Adiar campanhas amplas até comprovar a venda pelo fluxo de entrada. | **Não.** Envio por templates ainda não implementado. Ver referência WhatsApp abaixo. |
+| Limitação para acompanhar clientes fora da janela de atendimento. | Reutilizar o horário da última mensagem do cliente e bloquear texto livre fora da janela. Para acompanhamento posterior, usar template aprovado e permissão aplicável; caso contrário, deixar a tarefa pendente. | **Parcial.** Proteção de janela existe; acompanhamento por template ainda falta. Ver referência WhatsApp abaixo. |
+| Encaminhamentos humanos podem ficar sem resposta. | Definir um responsável e prazo para as exceções; mostrar pendências por idade e avisar somente quando exigirem ação. Implementar o aviso com o canal operacional escolhido, sem criar outro sistema de atendimento. | **Parcial.** Exceções ficam no painel; responsável, prazo e alertas completos ainda faltam. |
+| Risco de perda de contexto entre conversa, proposta e alterações solicitadas. | Vincular conversa, versão da oferta, prévia e pedido pelo cadastro existente; mostrar resumo atual antes de responder e invalidar aprovações quando o conteúdo mudar. Não manter cópias divergentes de preço no chat. | **Parcial.** Vínculo e versões existem; resumo operacional e conferência no canal real ainda precisam ser aprimorados/validados. |
+
+### 7. Pagamentos e receita
+
+| Problemas/pontos fracos | Soluções | A solução já foi implementada? |
+|---|---|---|
+| Pagamento real de ponta a ponta ainda não homologado nos registros. | Testar o checkout já implementado nas contas de teste, cobrindo aprovação, pendência e recusa; depois executar pagamento real controlado autorizado e conferir webhook, conciliação e entrega. | **Parcial.** Adaptador e simulação existem; validação na conta real ainda falta. Ver referências Mercado Pago abaixo. |
+| Cobrança recorrente não implementada. | Concluir a venda única primeiro; só incluir mensalidade na oferta automatizada quando assinatura e cancelamento estiverem conectados. Reaproveitar pedidos e identificadores do provedor na implementação futura. | **Não para recorrência.** assinatura ainda não implementada. |
+| Inadimplência e renovação não automatizadas. | Se houver assinatura contratada, registrar próxima cobrança, falha, aviso e cancelamento por eventos do provedor. Definir previamente o tratamento de inadimplência, sem suspender sites automaticamente por uma notificação isolada. | **Não.** Ciclo de renovação/inadimplência ainda não implementado. |
+| Reembolsos e contestações dependem de tratamento operacional. | Manter uma exceção humana para decidir cada caso e, após decisão, executar a operação no provedor com registro do resultado. Automatizar conciliação e evitar estorno repetido antes de automatizar a decisão. | **Parcial.** Encaminhamento existe; execução integrada de estornos e contestações ainda falta. |
+| Revisões adicionais podem consumir a margem. | Limitar revisões conforme a oferta aprovada e medir tempo gasto por pedido; solicitar aprovação de serviço adicional antes de executá-lo. Evitar precificação automática sem histórico de esforço. | **Parcial.** Versões existem; limite comercial e medição de esforço ainda faltam. |
+| Custos reais por cliente ainda não estão consolidados. | Registrar uso por etapa e custos reais de APIs, taxas, hospedagem e minutos de trabalho. Consolidar por pedido a receita líquida e o custo de aquisição, começando com um relatório simples dos eventos existentes. | **Não de forma completa.** custos e esforço ainda não estão consolidados por venda. |
+| O cliente pode aprovar a prévia e abandonar o pagamento. | Mostrar resumo consistente, checkout claro e situação atual no portal. Registrar abandono; acompanhamento exige elegibilidade do canal e não deve criar cobranças duplicadas. | **Parcial.** Portal, pedido e checkout existem; abandono e recuperação ainda não têm fluxo completo. |
+| Valores e condições precisam estar consistentes em todos os pontos da venda. | Usar o snapshot do pedido/oferta como única origem para preço e condições em portal, mensagem e cobrança. Reutilizar a validação de centavos e rejeitar pagamento incompatível com o pedido. | **Sim para valores e validação básicos.** Condições comerciais finais ainda dependem de definição e homologação. |
+
+### 8. Entrega, domínio e pós-venda
+
+| Problemas/pontos fracos | Soluções | A solução já foi implementada? |
+|---|---|---|
+| Domínio e hospedagem por cliente não são provisionados automaticamente. | Validar primeiro a entrega pelo servidor atual e o ZIP. Depois conectar uma única hospedagem para publicação por cliente, com reexecução segura e acompanhamento da situação, sem construir múltiplos provedores de uma vez. | **Parcial.** Entrega atual existe; provisionamento externo automático ainda falta. |
+| Dependência do cliente para acesso ao domínio e alterações de DNS. | Manter o domínio sob titularidade do cliente e fornecer instruções específicas dos registros necessários, com verificação automática da configuração. Integrar alteração automática somente quando houver acesso autorizado. | **Não para domínio por cliente.** fluxo e verificador ainda faltam. |
+| ZIP atual ainda não contempla o futuro conjunto de imagens. | Gerar HTML e pasta assets a partir do mesmo manifesto congelado da versão aprovada; testar abertura do pacote sem depender de URLs temporárias. Não montar um segundo site diferente só para exportação. | **Parcial.** ZIP de HTML existe; manifesto e inclusão de arquivos visuais ainda faltam. |
+| Responsabilidade por manutenção e atualizações pode ficar pouco clara. | Apresentar antes do pagamento o que inclui manutenção, prazo de atendimento e responsabilidade por domínio/hospedagem. Registrar a versão dessas condições no pedido. | **Parcial.** Pedido/termos básicos existem; definição completa e consistente da oferta ainda depende do responsável. |
+| Solicitações posteriores podem ultrapassar o escopo contratado. | Separar correção de erro de pedido novo; conferir escopo e registrar aprovação de custo/prazo antes da execução adicional. Manter o site entregue preservado durante uma nova revisão. | **Parcial.** Alterações pós-pedido já exigem revisão; gestão completa de serviços extras ainda falta. |
+| Falta de acompanhamento completo da disponibilidade dos sites entregues. | Monitorar periodicamente URLs publicadas, HTTPS e última verificação; alertar apenas falhas persistentes. Reutilizar uma rotina operacional, sem criar monitoramento próprio sofisticado antes de haver sites externos. | **Não.** Monitoramento periódico e alertas persistentes dos sites de clientes ainda faltam. |
+| Renovação de domínio e hospedagem pode ser esquecida. | Registrar titular, vencimento e responsável pela renovação; emitir lembrete antecipado e conferir pagamento/renovação na origem. Renovação automática só com contratação e integração explícitas. | **Não.** Gestão de renovação por cliente ainda falta. |
+| Encerramento do contrato e transferência do site ainda exigem definição operacional. | Definir no pedido o material transferível e disponibilizar pacote completo e instruções de migração; registrar entrega e preservar dados pelo período definido. Não apagar a publicação antes de confirmar o encerramento. | **Parcial.** Exportação HTML/ZIP existe; transferência e encerramento completos ainda não. |
+
+### 9. Automação, infraestrutura e segurança
+
+| Problemas/pontos fracos | Soluções | A solução já foi implementada? |
+|---|---|---|
+| Agendamento configurado não garante execução regular. | Registrar última execução bem-sucedida e próximo trabalho devido; alertar atraso em relação ao horário esperado. Reaproveitar o controle de concorrência para que uma chamada alternativa não duplique o trabalho. | **Parcial.** Agendamento/concorrência existem; alerta de execução atrasada e regularidade real ainda precisam ser concluídos. |
+| Dependência de limites e disponibilidade dos serviços externos. | Manter timeouts e limites por serviço, pausar integrações que falham repetidamente e preservar os resultados já válidos. Só aumentar quotas ou contratar alternativa após medir o gargalo real. | **Parcial.** Timeouts, limites e preservação existem; pausa adaptativa e custo por serviço ainda faltam. |
+| Tarefas bloqueadas podem ficar acumuladas. | Classificar cada bloqueio como dado, configuração, serviço ou decisão humana; mostrar próxima ação e idade. Retentar somente falhas transitórias, com teto; não reenfileirar indefinidamente pendências humanas. | **Parcial.** Fila/pendências/retomada existem; classificação operacional e tratamento uniforme ainda precisam melhorar. |
+| Falta de alertas externos completos para falhas importantes. | Escolher poucos alertas acionáveis: canal bloqueado, pagamento sem conciliação, entrega falha e worker atrasado. Agrupar repetidos e registrar recuperação, com envio ao responsável pelo canal escolhido. | **Não de forma completa.** eventos e painel existem; alertas externos consolidados ainda faltam. |
+| Recuperação de incidentes ainda depende de intervenção. | Documentar a recuperação com as ferramentas existentes de backup, restauração e retomada; testar em ambiente isolado. Automatizar somente os passos repetitivos que não sobrescrevem dados válidos. | **Parcial.** Ferramentas existem; exercício completo e recorrente ainda falta. |
+| Backup externo e restauração periódica não estão consolidados. | Definir cópia externa privada, retenção e teste de restauração separado do banco ativo. Conferir quais mecanismos já estão disponíveis na hospedagem antes de contratar outro serviço. | **Parcial.** Backup local existe; cópia externa e testes periódicos precisam ser concluídos. |
+| Política de retenção e exclusão de dados incompleta. | Separar prazos para cache, pesquisas, cadastros e pedidos; aplicar exclusão por categoria com registro e proteção de entregas ativas. Definir os prazos conforme operação e obrigações aplicáveis antes de automatizar a limpeza. | **Parcial.** Limite de pesquisas existe; política completa e execução por categoria ainda faltam. |
+| Diferenças entre código local e versão publicada podem causar comportamento inesperado. | Publicar uma versão identificada, executar os testes relevantes e conferir rotas e um fluxo curto após o deploy. Registrar versão do código/configuração e procedimento de retorno à versão anterior. | **Parcial.** Testes e publicação existem; identificação e checklist automatizado pós-publicação ainda precisam ser consolidados. |
+| Aumento de volume pode elevar custos e tempo de processamento. | Medir duração, consultas, uso de banco e custo por negócio; limitar trabalhos simultâneos e volume diário. Ampliar capacidade apenas ao atingir um gargalo medido, reutilizando a fila atual. | **Parcial.** Limites e fila existem; custo completo e medição de capacidade ainda faltam. |
+
+### 10. Validação e gestão do sistema
+
+| Problemas/pontos fracos | Soluções | A solução já foi implementada? |
+|---|---|---|
+| Testes simulados não comprovam uma venda real. | Manter duas evidências separadas: regressões simuladas e homologação/piloto real. Exigir eventos e resultados conferidos para declarar cada integração ou venda funcionando. | **Parcial.** Registros e simulação existem; piloto comercial completo ainda falta. |
+| Não há ciclo comercial completo e estável demonstrado. | Executar um pedido acompanhado com oferta definida, cliente autorizado, aprovação, pagamento e entrega; depois repetir sem correções manuais no caminho comum. Registrar toda intervenção e falha. | **Não comprovado.** cadeia em código existe, mas ciclo comercial real estável ainda não foi demonstrado. |
+| Precisão da pesquisa ainda não foi medida em amostra suficiente. | Usar a amostra inicial de 30 negócios para diagnosticar erros e ampliá-la antes de concluir desempenho. Manter parte da amostra separada para conferir mudanças, sem ajustar as regras aos mesmos exemplos e anunciar precisão definitiva. | **Não.** Amostra ampliada e avaliação independente ainda pendentes. |
+| Conversão entre oportunidade, interesse, aprovação e pagamento ainda é desconhecida. | Registrar origem e passagem por interessado, prévia, aprovação, checkout, pagamento e entrega, com denominadores claros. Separar conversão por canal e período, sem misturar dados sintéticos e reais. | **Parcial.** Eventos/pedidos e funil de pesquisa existem; funil comercial consolidado ainda falta. |
+| Tempo de intervenção humana por venda não está medido. | Registrar motivo e duração aproximada de cada intervenção no pedido; acompanhar minutos por venda. Automatizar primeiro as intervenções repetitivas que mais consomem tempo, preservando decisões comerciais delicadas. | **Não.** Esforço humano por venda ainda não é medido de forma consolidada. |
+| Margem e custo de suporte ainda não foram comprovados. | Apurar margem por pedido e por período com taxas, aquisição, APIs, infraestrutura e trabalho humano; incluir solicitações posteriores. Usar vendas reais antes de ampliar orçamento ou prometer rentabilidade. | **Não.** Margem e suporte real ainda não foram comprovados. |
+| Falta de critérios objetivos para considerar cada área concluída. | Definir para cada frente um resultado observável: pesquisa conferida, site aprovado, canal homologado, pagamento conciliado e entrega íntegra. Separar pronto no código, configurado e validado em produção. | **Parcial.** Há critérios nos planos e testes; aceite consolidado por frente ainda precisa ser aplicado. |
+| Um percentual geral pode esconder bloqueios que impedem todas as vendas. | Acompanhar os bloqueios do ciclo real e o estado de cada área em vez de somar tarefas de pesos iguais. Manter qualquer percentual como estimativa de escopo, separado de prontidão comercial comprovada. | **Parcial.** Mapa por área existe; conclusão comercial ainda depende do piloto. |
+
+## Execução mais eficiente: cinco frentes compartilhadas
+
+Os 83 pontos não precisam virar 83 projetos. Uma mudança bem colocada pode resolver vários deles. A ordem abaixo prioriza comprovar a venda e evita reconstruir o sistema.
+
+1. **Venda e homologação.** Fechar oferta e um canal de captação; validar conta WhatsApp, checkout, recebimento e entrega usando os adaptadores e portal existentes. O primeiro ciclo acompanhado usa os layouts e HTML/ZIP atuais, desde que esse escopo esteja aceito na oferta; se fotos forem essenciais à contratação, concluir antes o kit mínimo da frente 3. Decisões comerciais e liberação de contas dependem do responsável. Aceite: um pedido real autorizado percorre o ciclo completo com resultado conferido; depois, repetição sem intervenção no caminho comum.
+
+2. **Pesquisa confiável com custo limitado.** Reutilizar triagem, cache, extratos e filtros; conferir a amostra inicial, corrigir os erros predominantes e registrar consultas/custo. Aceite: medir falsas inclusões, falsas exclusões e inconclusivos com denominadores claros. Não ampliar cidades nem pagar por mais volume antes de conhecer esses resultados.
+
+3. **Um kit visual e um renderer.** Começar com upload validado, seleção manual de logo/capa, paleta confirmada e integração ao versionamento; incluir desde o início isolamento por negócio e arquivos aprovados imutáveis. Depois reaproveitar esse mesmo caminho para coleta pública estruturada, sugestão de paleta e galeria, sem outra fila ou outro renderer. Aceite: funcionar sem imagem, com logo/capa e com galeria, em computador/celular, sem misturar unidades ou mudar o material aprovado. A coleta pública ajuda; não elimina a necessidade de o cliente fornecer material quando não houver fonte utilizável.
+
+4. **Uma entrega que reproduz a aprovação.** Congelar HTML e arquivos no pedido, usar o mesmo manifesto na publicação e ZIP e conferir o pacote fora da aplicação. Aceite: arquivos íntegros e conteúdo igual ao aprovado. Depois de provar essa entrega, integrar uma única opção de hospedagem/domínio por cliente conforme a oferta.
+
+5. **Operação e resultado.** Reaproveitar eventos, tarefas e pedidos para um resumo de bloqueios, atrasos, funil, custos e intervenção humana; concluir backup externo e recuperação. Aceite: falhas importantes aparecem para um responsável, restauração é exercitada e custo/margem por venda são apurados. Alertas básicos e recuperação acompanham o piloto; análises avançadas podem esperar.
+
+**Pode esperar até haver demanda comprovada:** editor de arrastar e soltar, muitos layouts, atendimento livre por IA, vários provedores de publicação, expansão simultânea de segmentos e previsão de compra. Assinatura, templates de saída ou domínio automático deixam de ser adiáveis se forem parte explícita da oferta aprovada.
+
+## Atualização após publicação e uso real — 8 de outubro de 2026 (tarde)
+
+As linhas abaixo foram conferidas em produção ou em lote real e corrigem os estados das tabelas anteriores. Onde houver diferença, vale esta seção.
+
+| Ponto das tabelas acima | Estado conferido |
+|---|---|
+| Testes registrados | **191 testes de backend** passam localmente e no GitHub (`tests.yml`) no commit `a61ee96`. |
+| Saída estática limitada a `public/` | **Sim, conferido na hospedagem.** Código, guias, extratos e ferramentas respondem 401; só `robots.txt` é estático. |
+| Cópia externa do banco | **Sim para a cópia; Não para a restauração.** `backup.yml` exporta todas as tabelas em JSON toda semana como artefato privado por 30 dias; a primeira execução gravou 19 cadastros e 16 pesquisas. Nenhuma restauração foi exercitada. |
+| Fontes de partida da pesquisa | **Sim, três fontes para barbearias de Osasco:** cadastro oficial (34 com nome fantasia), perfis de agendamento (39) e guia local (63). Pet shops têm só o cadastro (101). |
+| Cadastro oficial não comprova funcionamento | **Sim para a regra.** Registro sem nenhuma referência pública atual não é importado; fica inconclusivo. Em produção, um de cinco ficou retido por isso. |
+| Site com domínio diferente do nome | **Sim para `.br` de negócios com CNPJ.** O registro.br informa quantos domínios a empresa possui, pelo CNPJ do estabelecimento e da matriz. Não cobre `.com` nem negócios sem CNPJ na pesquisa. |
+| Dados estruturados pouco legíveis | **Sim, publicado.** Cardápio e nota do perfil de agendamento, horários em português e endereço em uma forma só. Em lote real local, três de quatro perfis vieram com 7 a 10 serviços. |
+| Confirmação assistida do formulário | **Sim, publicado e testado no navegador.** |
+| Medida de precisão da pesquisa | **Parcial.** Há conferência de presença digital em um clique que alimenta o funil; nenhum cadastro de produção foi conferido e a amostra rotulada de 30 negócios não foi feita. |
+| Agendamento na hospedagem | **Parcial, conferido.** O agendamento horário do GitHub disparou uma única vez em cerca de 9 horas, com 40 minutos de atraso; as quatro chamadas diárias da Vercel são a garantia. Com o painel aberto, a busca iniciada pelo operador avança sozinha. |
+| Pesquisa agendada em produção | **Sim.** Dois lotes do cadastro rodaram em produção: 10 pesquisados, 5 importados, 3 excluídos por site próprio (um por domínio registrado no mesmo CNPJ), 1 possível site e 1 retido por falta de sinal de atividade. Cadastros: de 16 para 21. |
+
+## Pontos adicionais encontrados no uso real
+
+Problemas que não estavam nas tabelas anteriores. Cada um foi observado em produção, em lote real ou no uso do painel em 8 de outubro de 2026.
+
+### Pesquisa
+
+| Problemas/pontos fracos | Soluções | A solução já foi implementada? |
+|---|---|---|
+| Negócio que só tem redes sociais é importado sem serviços nem horário: os dois importados no último lote de produção vieram assim, e sem serviço confirmado não há prévia. | Mostrar no cartão o que falta para a prévia; pedir serviços e horário ao responsável pelo portal; ligar a API do Instagram quando houver acesso. | **Não.** O cartão não diz o que falta e o portal não coleta dados de quem não veio pelo formulário. |
+| O mesmo nome fantasia com CNPJs diferentes entra duas vezes no lote ("Barbearia Morales" apareceu duas vezes) e consome duas vagas. | Agrupar as sementes do cadastro por nome e endereço antes de pesquisar; tratar matriz e filial no mesmo endereço como um negócio. | **Não.** |
+| O nome exibido vem do endereço da página ou do cadastro em maiúsculas ("Brunos Unidade Osasco") e o operador não consegue corrigir. | Adotar o nome do perfil quando for o mesmo com grafia melhor e permitir renomear o cadastro, invalidando prévia e aprovação. | **Não.** |
+| As listagens de partida têm endereço e padrão de link fixos no código; se o site mudar o formato, a fonte passa a devolver zero sem aviso. | Registrar quantas entradas cada listagem devolveu e avisar quando cair a zero em duas execuções seguidas. | **Parcial.** Há aviso quando a listagem está indisponível, não quando vem vazia. |
+| As fontes de partida são finitas: cerca de 130 barbearias em Osasco. Esgotadas, a pesquisa volta à busca por palavras, que rendia zero ou um em cinco. | Repesquisar inconclusivos e possíveis sites após a validade; acrescentar cidades vizinhas uma a uma; medir quantas sementes restam e mostrar no painel. | **Não.** A retomada de inconclusivos é manual e não há contador de sementes restantes. |
+| O mesmo lote se comporta de forma diferente na hospedagem e no computador: em produção nenhuma página foi lida onde localmente foram três. | Medir sempre em produção; guardar por lote consultas, páginas lidas e leituras recusadas e mostrá-las no funil. | **Parcial.** Os números existem por lote; o funil não os mostra. |
+| Guias e plataformas recusam leitura automática (AppBarber respondeu 429, TodosNegócios 403). | Respeitar a recusa e não depender dessas páginas; usar o trecho indexado só como sugestão e completar pelo responsável. | **Sim para o respeito à recusa.** Não há fonte substituta para esses negócios. |
+| O extrato do cadastro depende de um compartilhamento público da Receita com identificador fixo no código e leva cerca de uma hora; o servidor trava com mais de duas conexões. | Manter duas conexões com retomada; avisar quando o workflow falhar ou quando o extrato tiver mais de dois meses. | **Parcial.** Retomada implementada e validada; não há aviso de extrato vencido. |
+| O extrato só inclui quem tem nome fantasia: 14 de 212 registros do ramo numa amostra de um décimo da base. | Aceitar o limite e usar as outras fontes; avaliar razão social apenas para empresas (não MEI), onde o nome costuma identificar o negócio. | **Não.** |
+| Telefone do cadastro oficial pode ser do contador ou estar antigo. | Mantê-lo como sugestão, nunca como WhatsApp; preferir o telefone do perfil próprio quando houver. | **Parcial.** Entra como sugestão; não há preferência por origem. |
+| A consulta de domínios por CNPJ informa a quantidade, não quais são. | Quando houver um ou mais, marcar possível site e pedir conferência; mostrar ao operador o atalho para a consulta pública. | **Parcial.** O veredito existe; o atalho não. |
+
+### Painel e operação
+
+| Problemas/pontos fracos | Soluções | A solução já foi implementada? |
+|---|---|---|
+| Duas sessões de trabalho automatizado editaram a mesma pasta ao mesmo tempo; uma desfez de propósito uma regra da outra e as alterações foram publicadas juntas. | Uma pasta ou ramo por sessão; publicar por ramos separados com revisão antes de juntar. | **Não.** É regra de processo, sem trava técnica. |
+| A publicação automática só acontece quando o autor do commit é o dono do projeto; o primeiro extrato feito por robô ficou bloqueado. | Assinar commits automáticos com a identidade do dono, deixando "(automated)" na mensagem. | **Sim.** |
+| Cada abertura do painel ainda transfere cerca de 1 MB do banco, e cada pesquisa guarda dentro de si o cache de consultas (43 KB de 117 KB). | Guardar situação e resumo de cada pesquisa em colunas próprias e carregar os resultados só ao abrir. | **Parcial.** O consumo caiu de 5 MB para 1 MB por abertura; a separação em colunas não foi feita. |
+| A resposta do painel cresce com o número de cadastros e passa do limite da hospedagem por volta de 650. | Enviar a lista resumida e carregar o detalhe ao abrir o cadastro. | **Parcial.** A cópia integral da pesquisa saiu da lista; o carregamento sob demanda não existe. |
+| Um único usuário e senha para o painel, sem identificar quem confirmou cada dado. | Usuários nomeados e registro de autor nas confirmações; segundo fator se houver mais de um operador. | **Não.** |
+| O bloqueio por senhas erradas vale por instância do servidor, não para o serviço todo. | Contar as tentativas na tabela de limites já usada pelo formulário. | **Parcial.** |
+| A URL do banco agora existe em dois lugares (hospedagem e GitHub); trocar a senha exige atualizar os dois. | Registrar os dois locais no guia de operação e trocar em conjunto. | **Não documentado.** |
+| A cópia semanal contém telefones de quem preencheu o formulário e fica 30 dias como artefato do repositório. | Definir quem acessa o repositório e o prazo de retenção; exercitar a restauração num banco separado. | **Parcial.** A cópia existe; acesso, prazo e restauração não foram definidos. |
+| O endereço público é um domínio emprestado de outro projeto (`agendaiclinica.com`), visível ao cliente no formulário e nas prévias. | Registrar um domínio da Nexite antes do piloto e trocar endereço público, worker e alias. | **Não.** |
+| O modelo padrão da leitura por modelo foi fixado em uma versão anterior à atual. | Conferir o modelo disponível na conta antes de ativar a chave; a variável `NEXITE_LLM_MODEL` escolhe outro. | **Parcial.** Configurável; não validado. |
+
+### Cliente e site
+
+| Problemas/pontos fracos | Soluções | A solução já foi implementada? |
+|---|---|---|
+| Não há aviso fora do painel quando alguém preenche o formulário; o pedido só aparece como etiqueta na lista. | Enviar um aviso ao responsável pelo canal operacional escolhido a cada pedido novo. | **Parcial.** Etiqueta e prioridade na lista existem; aviso externo não. |
+| O portal mostra o telefone do cliente sem formatação (`5511988887777`). | Formatar como `(11) 98888-7777`. | **Não.** |
+| O cardápio do perfil traz até 12 serviços, cada um confirmado um a um. | Confirmar em conjunto os serviços vindos do perfil mantido pelo próprio negócio. | **Não.** A confirmação em lote só vale para valores em que duas fontes concordam. |
+| Os preços dos serviços são encontrados e não aparecem no site. | Decidir se o site mostra preços; se sim, tratá-los como dado a confirmar, com data. | **Não.** Decisão comercial pendente. |
+| Um teste do projeto proíbe qualquer link externo no site gerado, o que impede botão de agendamento e mapa. | Rever a regra: permitir destinos confirmados (perfil de agendamento, rota) mantendo a proibição de recursos externos carregados pela página. | **Não.** Decisão de produto pendente. |
+| O formulário público e as prévias só atendem barbearias, enquanto a pesquisa já importa pet shops. | Deixar claro no painel que pet shops são só pesquisa, ou concluir qualificação e textos do segundo segmento. | **Não.** Um pet shop importado hoje não chega à prévia. |
+
+## Referências externas conferidas nesta atualização
+
+- **WhatsApp:** a [política oficial de mensagens](https://whatsappbusiness.com/policy/) exige permissão para contato, templates aprovados para início de conversa e para mensagens fora da janela de atendimento de 24 horas; também exige um caminho claro de escalonamento. Essa consulta verifica a regra do serviço, não a liberação da conta Nexite.
+
+- **Mercado Pago:** [compras de teste](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-preferences/integration-test/test-purchases) e [configuração de notificações](https://www.mercadopago.com.br/developers/pt/docs/checkout-pro-preferences/payment-notifications) orientam a validação do checkout e dos eventos. O planejamento mantém a conferência autoritativa implementada no projeto; não propõe trocar de integração apenas por existir outra API.
+
+Estas propostas não alteram credenciais, infraestrutura, banco, limites de gasto ou contas externas. Os estados de produção continuam sujeitos a conferência atual antes da ativação.

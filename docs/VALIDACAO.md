@@ -61,6 +61,17 @@ A evolução funcional e as dependências estão em `STATUS-IMPLEMENTACAO.md` e 
 - Configurações conferidas em 1440×1000 e 390×844, sem erros ou overflow. Provedores comerciais continuam desativados. Relatórios: `test-output/domain-http-validation.json` e `test-output/domain-settings-validation.json`.
 - Worker atualizado para o novo domínio; execução manual `37714688307` concluída com sucesso. Aplicação continua na Vercel e banco no Neon.
 
+## Publicação e uso real — 8 de outubro de 2026 (tarde)
+
+- Commit `a61ee96` publicado (deployment `dpl_GmdMKYg1E4kDFEvAUJ9mQEafkGge`, READY). **191 testes** passam localmente e no workflow `tests.yml`.
+- Hospedagem: `/api/health` 200 com Postgres, `/comece` 200, `HEAD /comece` 200; `/server.py`, `/discovery.py`, `/docs/MAPA-MELHORIAS.md`, `/datasets/osasco-barbearias.csv`, `/tools/backup.py` e `/web/styles.css` respondem 401; token com caractere não ASCII em `/preview/` responde 404.
+- Pesquisa agendada em produção, a partir do cadastro oficial: lote `f27d88324df8401a` (5 pesquisados, 19 consultas, 3 importados, 1 excluído por domínio no mesmo CNPJ, 1 possível site, nenhuma página lida) e lote `64a20c62b542e0d1`, já com a leitura das fontes tardias (5 pesquisados, 15 consultas, 2 páginas lidas, 2 importados, 2 excluídos por site próprio, 1 retido por falta de sinal de atividade). Cadastros no banco: de 16 para 21.
+- Lote real local a partir dos perfis de agendamento: 4 pesquisados, 3 importados com 7 a 10 serviços cada, 1 possível site.
+- Painel local no navegador: busca pela interface, confirmação de dados, geração de demonstração em computador e celular, formulário público, validação manual do pedido e conferência de presença digital em um clique, sem erros de console.
+- Cópia do banco: `backup.yml` executado uma vez com sucesso (artefato de 165 KB; 19 cadastros, 16 pesquisas). Restauração não exercitada.
+- Extrato do cadastro: 34 barbearias e 101 pet shops de Osasco na base de setembro de 2026, em 62 minutos, após duas tentativas falhas (limite de tempo; quatro conexões simultâneas).
+- Não conferido: painel autenticado em produção, WhatsApp, Mercado Pago, busca paga, leitura por modelo e API do Instagram. A chave do Maps voltou a responder HTTP 403.
+
 ## Pesquisa v2 — publicação e piloto
 
 - Publicada a implementação `6049ef0` na Vercel, deployment `dpl_8yUUASiQfUeCgEQSDBmkSn8oosUR`, READY, com alias `agendaiclinica.com`. O painel autenticado confirmou os novos limites 5/6/1/60 e o banco Postgres em computador e celular.
