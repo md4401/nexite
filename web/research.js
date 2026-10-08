@@ -128,6 +128,43 @@ function renderCandidateResult(result,index,job,running) {
     <div class="result-actions">${result.lead_id?`<button class="button" data-action="detail" data-id="${esc(result.lead_id)}">Conferir no painel ${icon('arrow')}</button>`:eligible?`<button class="button" data-action="search-import" data-id="${esc(job.id)}" data-index="${index}" ${running?'disabled':''}>Adicionar oportunidade</button>`:`<span class="field-help">Não elegível para importação automática.</span>`}<span class="tag research">${esc(verdict.label)}</span></div></article>`;
 }
 
+// One row per business: what the research collected and what is still missing for a site.
+const collectedFields=[['address','Endereço'],['phone','Telefone'],['hours','Horário'],['services','Serviços']];
+function collectedRow(result) {
+  const facts=Array.isArray(result.facts)?result.facts:[], details=Array.isArray(result.details)?result.details:[], sources=Array.isArray(result.sources)?result.sources:[];
+  const values=field=>[...new Set(facts.filter(f=>f.field===field).map(f=>String(f.value).trim()).filter(Boolean))];
+  const kinds=kind=>details.filter(d=>d.kind===kind);
+  const cells=collectedFields.map(([field])=>{
+    const found=values(field);
+    if(!found.length)return null;
+    if(field==='services')return `${found.length}: ${found.slice(0,4).join(', ')}${found.length>4?'…':''}`;
+    const first=field==='phone'?found[0].replace(/^\+?55(?=\d{10,11}$)/,'').replace(/^(\d{2})(\d{4,5})(\d{4})$/,'($1) $2-$3'):found[0];
+    return (first.length>90?first.slice(0,90)+'…':first)+(found.length>1?` (+${found.length-1} ${found.length===2?'variação':'variações'})`:'');
+  });
+  const extras=[];
+  const registry=result.registry||{};
+  if(registry.cnpj)extras.push(`CNPJ ${registry.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,'$1.$2.$3/$4-$5')}${registry.since?` desde ${registry.since.slice(0,4)}`:''}`);
+  const rating=kinds('rating')[0]; if(rating)extras.push(`Nota ${rating.value}`);
+  if(kinds('price').length)extras.push(`${kinds('price').length} preços`);
+  if(kinds('image').length)extras.push(`${kinds('image').length} imagens`);
+  if(kinds('email').length)extras.push('e-mail');
+  if(kinds('whatsapp').length)extras.push('link de WhatsApp');
+  if(kinds('booking').length)extras.push('agendamento online');
+  const networks=[...new Set(sources.map(s=>s.source).filter(s=>s==='instagram'||s==='facebook'))].map(s=>sourceLabels[s]||s);
+  if(networks.length)extras.push(networks.join(' e '));
+  const missing=collectedFields.filter((_,index)=>!cells[index]).map(([,label])=>label.toLowerCase());
+  if(!kinds('image').length)missing.push('fotos');
+  return {cells,extras,missing};
+}
+function renderCollectedTable(results) {
+  if(!results.length)return '';
+  const rows=results.map(result=>{
+    const {cells,extras,missing}=collectedRow(result);
+    return `<tr><td><strong>${esc(result.name||'Negócio sem nome')}</strong><small>${esc(siteVerdict(result).label)}${result.lead_id?' · importado':''}</small></td>${cells.map(cell=>`<td>${cell?esc(cell):'<span class="muted">falta</span>'}</td>`).join('')}<td>${extras.length?esc(extras.join(' · ')):'<span class="muted">nada além do básico</span>'}</td><td>${missing.length?esc(missing.join(', ')):'nada essencial'}</td></tr>`;
+  }).join('');
+  return `<details class="panel quiet-details" open><summary>Informações coletadas e informações que faltam (${results.length})</summary><div class="table-wrap"><table><thead><tr><th>Negócio</th>${collectedFields.map(([,label])=>`<th>${label}</th>`).join('')}<th>Também coletado</th><th>Falta</th></tr></thead><tbody>${rows}</tbody></table></div><p class="field-help">Tudo aqui é sugestão da pesquisa até você confirmar no cadastro. "Falta" lista o que nenhuma fonte trouxe.</p></details>`;
+}
+
 function renderSearchJob(job) {
   const running=['queued','running'].includes(job.status), results=Array.isArray(job.results)?job.results:[], warnings=Array.isArray(job.warnings)?job.warnings:[];
   const canRetry=job.workflow_version===2&&['completed','empty'].includes(job.status)&&results.some(result=>siteVerdict(result).status==='unresolved');
@@ -135,7 +172,7 @@ function renderSearchJob(job) {
   const counts=Object.fromEntries(Object.keys(siteVerdictLabels).map(status=>[status,results.filter(result=>siteVerdict(result).status===status).length]));
   const visible=results.map((result,index)=>({result,index})).filter(({result})=>searchStatusFilter==='all'||siteVerdict(result).status===searchStatusFilter);
   const filters=[['all','Todos',results.length],...Object.entries(siteVerdictLabels).map(([status,label])=>[status,label,counts[status]])];
-  return `<section class="panel search-progress" data-job-id="${esc(job.id)}"><div class="panel-title"><div><h2>${esc(job.phase||'Pesquisa')}</h2><p>${esc(job.segment||'')} · ${esc(job.city||'')} · ${job.queries||0} consultas · ${job.pages_read||0} páginas lidas · ${job.retries||0} novas tentativas</p></div><div class="button-row"><span class="tag ${job.status==='completed'?'ready':''}">${jobLabels[job.status]||esc(job.status)}</span>${running?`<button class="text-button" data-action="search-cancel" data-id="${esc(job.id)}">Cancelar busca</button>`:['failed','cancelled','interrupted'].includes(job.status)||canRetry?`<button class="text-button" data-action="search-resume" data-id="${esc(job.id)}">${canRetry?'Retomar inconclusivos':'Retomar pesquisa'}</button>`:''}</div></div><div class="progress-track" role="progressbar" aria-label="Progresso da pesquisa" aria-valuenow="${Number(job.progress)||0}" aria-valuemin="0" aria-valuemax="100"><span style="width:${Number(job.progress)||0}%"></span></div><div class="search-counts"><span><b>${counts.no_site_found}</b> nenhum site identificado</span><span><b>${counts.with_site}</b> site identificado</span><span><b>${counts.possible_site}</b> site possível</span><span><b>${counts.unresolved}</b> inconclusivos</span><span><b>${results.length}</b> pesquisados</span><span><b>${job.added||0}</b> novos cadastros</span><span><b>${job.updated||0}</b> atualizados</span><span>${running?'Consultando fontes públicas…':'Sugestões prontas para conferência'}</span></div>${results.length?`<div class="filter-tabs" role="group" aria-label="Filtrar resultados por situação de site">${filters.map(([status,label,count])=>`<button type="button" data-action="search-filter-status" data-status="${status}" aria-pressed="${searchStatusFilter===status}">${esc(label)} (${count})</button>`).join('')}</div>`:''}${renderResearchMetrics(job.metrics)}${warnings.length?`<details class="search-warnings"><summary>${warnings.length} observações da pesquisa</summary><p class="field-help">Uma falha de fonte não comprova ausência de site. Resultados parciais são preservados para revisão ou retomada.</p><ul>${warnings.map(w=>`<li>${esc(String(w).replace(/DDGSException/g,'provedor de busca indisponível'))}</li>`).join('')}</ul></details>`:''}</section>
+  return `<section class="panel search-progress" data-job-id="${esc(job.id)}"><div class="panel-title"><div><h2>${esc(job.phase||'Pesquisa')}</h2><p>${esc(job.segment||'')} · ${esc(job.city||'')} · ${job.queries||0} consultas · ${job.pages_read||0} páginas lidas · ${job.retries||0} novas tentativas</p></div><div class="button-row"><span class="tag ${job.status==='completed'?'ready':''}">${jobLabels[job.status]||esc(job.status)}</span>${running?`<button class="text-button" data-action="search-cancel" data-id="${esc(job.id)}">Cancelar busca</button>`:['failed','cancelled','interrupted'].includes(job.status)||canRetry?`<button class="text-button" data-action="search-resume" data-id="${esc(job.id)}">${canRetry?'Retomar inconclusivos':'Retomar pesquisa'}</button>`:''}</div></div><div class="progress-track" role="progressbar" aria-label="Progresso da pesquisa" aria-valuenow="${Number(job.progress)||0}" aria-valuemin="0" aria-valuemax="100"><span style="width:${Number(job.progress)||0}%"></span></div><div class="search-counts"><span><b>${counts.no_site_found}</b> nenhum site identificado</span><span><b>${counts.with_site}</b> site identificado</span><span><b>${counts.possible_site}</b> site possível</span><span><b>${counts.unresolved}</b> inconclusivos</span><span><b>${results.length}</b> pesquisados</span><span><b>${job.added||0}</b> novos cadastros</span><span><b>${job.updated||0}</b> atualizados</span><span>${running?'Consultando fontes públicas…':'Sugestões prontas para conferência'}</span></div>${running?'':renderCollectedTable(results)}${results.length?`<div class="filter-tabs" role="group" aria-label="Filtrar resultados por situação de site">${filters.map(([status,label,count])=>`<button type="button" data-action="search-filter-status" data-status="${status}" aria-pressed="${searchStatusFilter===status}">${esc(label)} (${count})</button>`).join('')}</div>`:''}${renderResearchMetrics(job.metrics)}${warnings.length?`<details class="search-warnings"><summary>${warnings.length} observações da pesquisa</summary><p class="field-help">Uma falha de fonte não comprova ausência de site. Resultados parciais são preservados para revisão ou retomada.</p><ul>${warnings.map(w=>`<li>${esc(String(w).replace(/DDGSException/g,'provedor de busca indisponível'))}</li>`).join('')}</ul></details>`:''}</section>
   ${visible.length?`<div class="research-results">${visible.map(({result,index})=>renderCandidateResult(result,index,job,running)).join('')}</div>`:results.length?'<div class="panel empty"><p>Nenhum resultado nessa situação.</p></div>':!running?'<div class="panel empty"><h2>Nenhum negócio encontrado neste lote.</h2><p>Uma pesquisa sem resultados não comprova que não existam negócios ou sites.</p></div>':''}`;
 }
 
