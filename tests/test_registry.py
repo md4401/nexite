@@ -1,0 +1,139 @@
+"""Registry seeds, direct domain checks and their effect on the research verdicts."""
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import discovery
+import registry
+import research_quality
+import server
+
+CSV = """cnpj,name,street,number,complement,district,cep,phone,since
+11111111000101,BARBEARIA NAVALHA DE OURO,RUA DAS FLORES,100,,CENTRO,06010000,1133334444,20150301
+22222222000102,BARBEARIA FAROL ALTO,AVENIDA BRASIL,55,,QUITAUNA,06186000,,20100101
+33333333000103,BARBEARIA SEM NUMERO,RUA A,S/N,,CENTRO,06010000,,20090101
+44444444000104,BARBEARIA,RUA B,7,,CENTRO,06010000,,20080101
+"""
+
+
+class RegistryTests(unittest.TestCase):
+    def setUp(self):
+        for name in ('QUERY_INTERVAL', 'RETRY_DELAY'):
+            p = patch.object(discovery, name, 0); p.start(); self.addCleanup(p.stop)
+        self.temp = tempfile.TemporaryDirectory()
+        (Path(self.temp.name) / 'osasco.csv').write_text(CSV, encoding='utf-8')
+        p = patch.object(registry, 'ROOT', Path(self.temp.name)); p.start(); self.addCleanup(p.stop)
+        registry.load.cache_clear()
+        self.addCleanup(registry.load.cache_clear)
+        self.old_db = server.DB_PATH
+        server.DB_PATH = Path(self.temp.name) / 'registry.sqlite3'
+        server.init_db()
+        self.service = discovery.DiscoveryService(server.connect, server.new_lead, server.store_lead, server.event)
+        self.service.init()
+        self.addCleanup(self.cleanup)
+
+    def cleanup(self):
+        if self.service.worker:
+            self.service.worker.join(5)
+        server.DB_PATH = self.old_db
+        self.temp.cleanup()
+
+    def research(self, owner=None, pages=None, **request):
+        """Run one batch offline: `owner` answers the .br registry, `pages` maps host to (html)."""
+        def fetch(url, max_bytes=650000):
+            host = discovery.domain(url)
+            if host not in (pages or {}):
+                raise OSError('no such host')
+            return pages[host], url
+        with patch('discovery.service_status', return_value={'available': True}), \
+             patch('discovery.search', return_value=[]), \
+             patch('discovery.rdap_lookup', side_effect=owner or (lambda host: None)), \
+             patch('discovery.robots_allows', return_value=True), \
+             patch('discovery.fetch_public', side_effect=fetch), \
+             patch.object(self.service, 'ensure_worker'):
+            job = self.service.start({'city': 'Osasco', 'segment': 'Barbearias', 'limit': 1, 'use_registry': True,
+                                      'probe_domains': True, 'sources': ['web'], **request})
+            self.service.run(job, threading.Event())
+        return self.service.read(job['id'])
+
+    def test_seeds_prefer_district_then_age_and_skip_unusable_or_known_rows(self):
+        names = [seed['name'] for seed in registry.seeds('Osasco - SP', 'Centro', limit=5)]
+        self.assertEqual(names, ['Barbearia Navalha De Ouro', 'Barbearia Farol Alto'])
+        self.assertEqual([seed['name'] for seed in registry.seeds('Osasco', '', limit=5)][0], 'Barbearia Farol Alto')
+        self.assertEqual(len(registry.seeds('Osasco', '', skip={'11111111000101'}, limit=5)), 1)
+        self.assertEqual(registry.seeds('Barueri', '', limit=5), [])
+
+    def test_registered_business_without_site_is_imported_as_suggestions(self):
+        saved = self.research(neighborhood='Centro')
+        result = saved['results'][0]
+        self.assertEqual((result['identity']['status'], result['identity']['confidence']), ('supported', 'high'))
+        self.assertEqual(result['site_verdict']['status'], 'no_site_found')
+        self.assertIn('endereços prováveis conferidos', result['site_verdict']['reason'])
+        self.assertTrue(result['domain_checks'] and all(check['status'] == 'free' for check in result['domain_checks']))
+        # No seed or identity query: two site checks plus the missing services and hours.
+        self.assertEqual(saved['queries'], 4)
+        with server.connect() as db:
+            lead = server.get_lead(db, result['lead_id'])
+        self.assertEqual(lead['discovery']['registry']['cnpj'], '11111111000101')
+        self.assertEqual({(f['field'], f['verified']) for f in lead['facts']}, {('name', False), ('address', False), ('phone', False)})
+        # The next batch moves on to a business that was not researched yet.
+        self.assertEqual(self.research(neighborhood='Centro')['results'][0]['registry']['cnpj'], '22222222000102')
+
+    def test_domain_registered_to_the_same_company_number_is_a_confirmed_site(self):
+        saved = self.research(owner=lambda host: '11111111000199' if host == 'navalhadeouro.com.br' else None, neighborhood='Centro')
+        result = saved['results'][0]
+        self.assertEqual(result['site_verdict']['status'], 'with_site')
+        self.assertFalse(result['site_filter']['eligible'])
+        self.assertEqual(saved['added'], 0)
+
+    def test_namesake_domain_only_counts_when_its_page_is_about_the_business(self):
+        other = '<html><title>Loja de ferramentas</title><body>Navalhas e tesouras para todo o Brasil</body></html>'
+        saved = self.research(owner=lambda host: '99999999000100' if host == 'navalhadeouro.com.br' else None,
+                              pages={'navalhadeouro.com.br': other}, neighborhood='Centro')
+        result = saved['results'][0]
+        self.assertIn({'navalhadeouro.com.br': 'other_content'}, [{c['domain']: c['status']} for c in result['domain_checks']])
+        self.assertEqual(result['site_verdict']['status'], 'no_site_found')
+        own = '<html><title>Barbearia Navalha de Ouro</title><body>Barbearia Navalha de Ouro em Osasco. Rua das Flores, 100.</body></html>'
+        with server.connect() as db:
+            db.execute('DELETE FROM leads'); db.execute('DELETE FROM discovery_jobs')
+        result = self.research(owner=lambda host: '99999999000100' if host == 'navalhadeouro.com.br' else None,
+                               pages={'navalhadeouro.com.br': own}, neighborhood='Centro')['results'][0]
+        self.assertEqual(result['site_verdict']['status'], 'possible_site')
+
+    def test_registry_outage_does_not_block_or_repeat_lookups(self):
+        calls = []
+        def down(host):
+            calls.append(host)
+            raise OSError('throttled')
+        result = self.research(owner=down, neighborhood='Centro')['results'][0]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result['site_verdict']['status'], 'no_site_found')
+        self.assertNotIn('conferidos', result['site_verdict']['reason'])
+
+    def test_domain_labels_need_a_distinctive_name(self):
+        self.assertEqual(discovery.domain_labels('Barbearia Navalha de Ouro'),
+                         ['barbearianavalhadeouro', 'navalhadeouro', 'barbearianavalhaouro', 'navalhaouro'])
+        self.assertEqual(discovery.domain_labels('Barbearia Osasco'), [])
+
+    def test_results_sharing_a_phone_and_a_name_word_are_one_business(self):
+        first = {'name': 'Sr Morais barbearia', 'city': 'Osasco', 'facts': [{'field': 'phone', 'value': '(11) 99697-2262'}]}
+        second = {'name': 'Douglas Morais barbearia', 'city': 'Osasco', 'facts': [{'field': 'phone', 'value': '+55 11 99697-2262'}]}
+        self.assertTrue(research_quality.same_business(first, second, 'Osasco'))
+        second['facts'][0]['value'] = '(11) 90000-0000'
+        self.assertFalse(research_quality.same_business(first, second, 'Osasco'))
+        self.assertFalse(research_quality.same_business(first, {**second, 'name': 'Barbearia Central', 'facts': first['facts']}, 'Osasco'))
+
+    def test_namesake_already_registered_does_not_abort_the_batch(self):
+        with server.connect() as db:
+            server.new_lead(db, {'name': 'Barbearia Navalha De Ouro', 'city': 'Osasco'})
+        saved = self.research(neighborhood='Centro')
+        self.assertEqual(saved['status'], 'completed')
+        self.assertEqual(saved['added'], 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

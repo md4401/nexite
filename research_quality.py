@@ -192,6 +192,11 @@ def identity_match(candidate: dict, lead: dict, city: str) -> str:
     if lead_city != expected_city or candidate_city != expected_city:
         return "different"
 
+    # The registry number settles it when both records carry one; otherwise compare what is published.
+    numbers = [_registry_number(record) for record in (candidate, lead)]
+    if all(numbers) and numbers[0] == numbers[1]:
+        return "same"
+
     candidate_name, lead_name = _normalize(candidate.get("name")), _normalize(lead.get("name"))
     if not candidate_name or not lead_name:
         return "ambiguous"
@@ -227,6 +232,22 @@ def identity_match(candidate: dict, lead: dict, city: str) -> str:
         if any(char.isdigit() for char in candidate_address) and any(char.isdigit() for char in lead_address):
             return "different"
     return "ambiguous"
+
+
+def _registry_number(record: dict) -> str:
+    registry = record.get("registry")
+    if not isinstance(registry, dict):
+        discovery = record.get("discovery")
+        registry = discovery.get("registry") if isinstance(discovery, dict) else None
+    return str(registry.get("cnpj") or "") if isinstance(registry, dict) else ""
+
+
+def same_business(first: dict, second: dict, city: str) -> bool:
+    """Merge search results that are one business under two spellings: a shared phone and a shared name word."""
+    if identity_match(first, second, city) == "same":
+        return True
+    phones = [{_phone_key(value) for value in _values(record, "phone")} - {""} for record in (first, second)]
+    return bool(phones[0] & phones[1] and _tokens(first.get("name")) & _tokens(second.get("name")))
 
 
 def _source_rows(candidate: dict) -> list[dict]:
@@ -273,6 +294,13 @@ def identity_assessment(candidate: dict, city: str) -> dict:
     if isinstance(conflicts, list) and conflicts:
         return {"status": "ambiguous", "reason": "As fontes apresentam divergências de identidade ou unidade.",
                 "confidence": "low"}
+
+    registry = candidate.get("registry") if isinstance(candidate.get("registry"), dict) else {}
+    registered = str(registry.get("address") or "")
+    if (registry.get("cnpj") and _name_supported(name, registry.get("name"))
+            and _has_city(registered, city) and re.search(r"\d", registered)):
+        return {"status": "supported", "reason": "Cadastro oficial (CNPJ ativo) informa este nome fantasia e endereço na cidade.",
+                "confidence": "high"}
 
     facts = _facts(candidate, "address")
     sources = _source_rows(candidate)
@@ -367,6 +395,9 @@ def identity_assessment(candidate: dict, city: str) -> dict:
 
 
 def _valid_site_evidence(candidate: dict, item: dict, name: str, city: str, identity: dict) -> bool:
+    # The domain registrar naming the same company number is proof on its own.
+    if item.get("confirmed") is True and item.get("kind") == "registrant_match":
+        return bool(_host(item.get("url")) and _registry_number(candidate))
     # Domain similarity and an official-link label are leads for review, not proof.
     if item.get("confirmed") is not True or item.get("kind") != "identity_match":
         return False
@@ -440,8 +471,10 @@ def site_assessment(candidate: dict, city: str) -> dict:
         return {"status": "possible_site", "reason": "Há um possível vínculo com site próprio que precisa de conferência.",
                 "evidence": list(unique.values())}
     if _site_checks_complete(candidate):
-        return {"status": "no_site_found", "reason": "As verificações de site foram concluídas sem vínculo próprio identificado.",
-                "evidence": []}
+        probed = candidate.get("domain_checks")
+        probed = len([item for item in probed if isinstance(item, dict) and item.get("status") != "unavailable"]) if isinstance(probed, list) else 0
+        return {"status": "no_site_found", "reason": "As verificações de site foram concluídas sem vínculo próprio identificado"
+                + (f"; {probed} endereços prováveis conferidos." if probed else "."), "evidence": []}
     return {"status": "unresolved", "reason": "As verificações de site estão ausentes, incompletas ou falharam.",
             "evidence": []}
 

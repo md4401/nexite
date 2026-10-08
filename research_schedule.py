@@ -89,6 +89,8 @@ def plan(config, search_jobs, now=None):
         'max_queries': 60,
         'sources': ['maps', 'web', 'instagram', 'facebook'],
         'auto_import': True,
+        'use_registry': True,
+        'probe_domains': True,
     }
     if _is_osasco(city):
         request['neighborhood'] = _next_neighborhood(search_jobs)

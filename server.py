@@ -349,9 +349,15 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = settings(db)
                 storage = 'postgres' if isinstance(db, database.PostgresConnection) else 'sqlite'
             search_status = discovery.service_status()
-            jobs = [{k:v for k,v in job.items() if k not in ('results','candidates','_query_cache','seed_results','active_candidate')} | {'result_count':len(job['results'])} for job in DISCOVERY.jobs()]
+            recent = DISCOVERY.jobs()
+            jobs = [{k:v for k,v in job.items() if k not in ('results','candidates','_query_cache','seed_results','active_candidate')} | {'result_count':len(job['results'])} for job in recent]
+            found = [result for job in recent for result in job['results']]
+            real = [lead for lead in leads if not lead['demo']]
+            funnel = {'researched': len(found), 'identity': sum((r.get('identity') or {}).get('status') == 'supported' for r in found),
+                      'eligible': sum(r['site_filter']['eligible'] for r in found), 'imported': sum(bool(r.get('lead_id')) for r in found),
+                      'confirmed': sum(any(f['verified'] for f in lead['facts']) for lead in real), 'preview': sum(lead['preview_current'] for lead in real)}
             commercial = COMMERCE.state()
-            return self.reply(200, {'leads': leads, 'settings': cfg, 'events': events, 'search':search_status, 'search_jobs':jobs, 'commerce': commercial,
+            return self.reply(200, {'leads': leads, 'settings': cfg, 'events': events, 'search':search_status, 'search_jobs':jobs, 'research_funnel': funnel, 'commerce': commercial,
                 'integrations': {'discovery': search_status['available'], 'whatsapp': False, 'payment': False,
                                  'database': storage, 'hosting': discovery.cloud_mode() and not operations.verify_production_config('0.0.0.0')}})
         if path.startswith('/api/discovery/jobs/'):

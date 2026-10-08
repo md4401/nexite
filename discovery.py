@@ -12,6 +12,7 @@ import time
 import unicodedata
 import research_quality
 import research_efficiency
+import registry
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from html import unescape
@@ -374,6 +375,30 @@ def maps_details(place_id):
         raise ValueError(f'Google Maps retornou HTTP {exc.code}. Confira chave, API e quotas.') from None
     except Exception as exc:
         raise ValueError(f'Detalhes do Google Maps indisponíveis ({type(exc).__name__}). Confira a configuração.') from None
+
+
+def domain_labels(name):
+    """Likely domain names for a business: full name, without the trade word, and the distinctive words."""
+    words = normalize(name).split()
+    tokens = name_tokens(name)
+    core = ''.join(word for word in words if word in tokens)
+    options = [''.join(words), ''.join(word for word in words if word not in ('barbearia', 'barbearias', 'barber', 'shop')),
+               'barbearia' + core, core]
+    return [label for label in dict.fromkeys(options) if tokens and 6 <= len(label) <= 40][:4]
+
+
+def rdap_lookup(host):
+    """Registration of a .br domain: None when free, otherwise the registrant's company number (may be empty)."""
+    req = request.Request('https://rdap.registro.br/domain/' + host, headers={'User-Agent': USER_AGENT, 'Accept': 'application/rdap+json'})
+    try:
+        with request.urlopen(req, timeout=8) as response:
+            data = json.loads(response.read(200000))
+    except error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise
+    return re.sub(r'\D', '', next((public.get('identifier', '') for entity in data.get('entities', []) if 'registrant' in entity.get('roles', [])
+                                   for public in entity.get('publicIds', []) if public.get('type') == 'cnpj'), ''))
 
 
 def suggested_facts(name, sources, city, city_checked=False):
@@ -834,6 +859,7 @@ class DiscoveryService:
             job.update(page_limit=page_limit, search_pages=search_pages, max_queries=max_queries,
                        neighborhoods=neighborhoods, retries=0, pages_read=0,queued_at=job['created_at'],
                        workflow_version=2, force_refresh=bool(data.get('force_refresh', False)),
+                       use_registry=bool(data.get('use_registry', False)), probe_domains=bool(data.get('probe_domains', False)),
                        metrics={'queries_avoided': 0, 'reused_candidates': 0, 'stages': {}})
             with self.connect() as db:
                 if job['lead_id']:
@@ -1135,6 +1161,8 @@ class DiscoveryService:
         candidate.setdefault('website_evidence', [])
         candidate.setdefault('details', [])
         candidate.setdefault('site_checks', [])
+        if candidate.get('registry') and not any(f.get('confidence') == registry.CONFIDENCE for f in candidate['facts']):
+            candidate['facts'] = registry.facts(candidate) + candidate['facts']
         scope = f'"{candidate["name"]}" "{job["city"]}"'
         if not candidate.get('stage'):
             candidate['stage'] = 'identity'
@@ -1168,6 +1196,9 @@ class DiscoveryService:
                     if not any(e['url'] == url for e in candidate['website_evidence']): candidate['website_evidence'].append(evidence)
             checks = [c for c in candidate['site_checks'] if c['purpose'] == 'site']
             candidate['website_check_complete'] = len(checks) == 2 * job.get('search_pages', 1) and all(c['status'] == 'completed' for c in checks)
+            if job.get('probe_domains'):
+                self.probe_domains(candidate, job['city'], stop)
+                if stop.is_set(): return False
             candidate['stage'] = 'read'
             if not self.progress(job, stop, active_candidate=candidate): return False
         if candidate['stage'] == 'read':
@@ -1214,6 +1245,46 @@ class DiscoveryService:
             candidate.pop(key, None)
         return not stop.is_set()
 
+    def registry_seeds(self, job):
+        with self.connect() as db:
+            known = {research_quality._registry_number(lead) for lead in self._leads(db)}
+            for row in db.execute('SELECT data FROM discovery_jobs'):
+                known.update(research_quality._registry_number(result) for result in json.loads(row['data']).get('results', []))
+        return registry.seeds(job['city'], job.get('neighborhood', ''), known - {''}, job['limit'])
+
+    @staticmethod
+    def probe_domains(candidate, city, stop):
+        """Check likely domains directly, so "no site" rests on more than two search queries."""
+        checks = candidate.setdefault('domain_checks', [])
+        done = {check['domain'] for check in checks}
+        number = research_quality._registry_number(candidate)
+        for host in (label + suffix for label in domain_labels(candidate['name']) for suffix in ('.com.br', '.com')):
+            if host in done or len(checks) >= 8 or stop.is_set():
+                continue
+            status, url = 'free', 'https://' + host + '/'
+            try:
+                owner = rdap_lookup(host) if host.endswith('.br') else ''
+                if owner is not None:
+                    if number and owner[:8] == number[:8]:
+                        status = 'owner_match'
+                    else:
+                        # Registered or foreign TLD: it only counts if the page itself is about this business.
+                        try:
+                            text, final = fetch_public(url) if robots_allows(url) else ('', url)
+                            matches = bool(text) and not extract_public_page(text, final, candidate['name'], city)[3]
+                            status = 'matches_business' if matches else 'other_content'
+                        except (OSError, ValueError):
+                            status = 'registered' if host.endswith('.br') else 'free'
+            except Exception:
+                status = 'unavailable'
+            checks.append({'domain': host, 'status': status, 'at': timestamp()})
+            if status in ('owner_match', 'matches_business'):
+                if url not in candidate['website_candidates']: candidate['website_candidates'].append(url)
+                candidate['website_evidence'].append({'url': url, 'source': 'https://rdap.registro.br/domain/' + host if status == 'owner_match' else url,
+                    'kind': 'registrant_match' if status == 'owner_match' else 'domain_match', 'confirmed': status == 'owner_match', 'at': timestamp()})
+            if status == 'unavailable' and host.endswith('.br'):
+                break  # the registry is throttling or down; do not hammer it
+
     def run(self, job, stop):
         try:
             modern = job.get('workflow_version') == 2
@@ -1247,6 +1318,8 @@ class DiscoveryService:
                 candidates=job['candidates']
             elif job['lead_id']:
                 candidates=[{'name':job['seed_name'],'sources':[]}]
+            elif modern and job.get('use_registry') and (official := self.registry_seeds(job)):
+                candidates=official
             else:
                 with ThreadPoolExecutor(max_workers=1) as pool:
                     regions=job.get('neighborhoods',[]) or ['']
@@ -1295,14 +1368,15 @@ class DiscoveryService:
                 for candidate in groups.values():
                     candidate['city'] = job['city']
                     candidate['facts'] = suggested_facts(candidate['name'], candidate['sources'], job['city'])
-                    same = next((g for g in grouped if research_quality.identity_match(candidate, g, job['city']) == 'same'), None) if modern else None
+                    same = next((g for g in grouped if research_quality.same_business(candidate, g, job['city'])), None) if modern else None
                     if same:
                         same['sources'].extend(candidate['sources'])
                         same['facts'].extend(candidate['facts'])
                     else: grouped.append(candidate)
                 candidates=sorted(grouped,key=lambda c:(any(s['source'] in ('instagram','facebook') for s in c['sources']),len({s['source'] for s in c['sources']})),reverse=True)[:job['limit']]
             # Persist seeds separately; completed candidates are never reprocessed during a resume.
-            job['candidates']=[{'name':c['name'],'sources':c['sources'], '_seed_key': c.get('_seed_key') or (clean_url(c['sources'][0]['url']) if c['sources'] else c['name'])} for c in candidates]
+            job['candidates']=[{'name':c['name'],'sources':c['sources'], **({'registry':c['registry']} if c.get('registry') else {}),
+                                '_seed_key': c.get('_seed_key') or (clean_url(c['sources'][0]['url']) if c['sources'] else c['name'])} for c in candidates]
             if not self.progress(job,stop):return
             if not candidates:
                 job['warnings'].append('Nenhum negócio com identidade e cidade compatíveis foi encontrado. Tente um bairro ou outra consulta.')
@@ -1471,7 +1545,11 @@ class DiscoveryService:
                 candidate['import_note']='Já existe um cadastro arquivado; nenhuma alteração feita.'
                 return
             if not lead:
-                lead=self.new_lead(db,{'name':candidate['name'],'city':job['city'],'segment':job['segment'],'notes':'Encontrado por pesquisa automática. Conferir identidade, unidade e fontes.'})
+                try:
+                    lead=self.new_lead(db,{'name':candidate['name'],'city':job['city'],'segment':job['segment'],'notes':'Encontrado por pesquisa automática. Conferir identidade, unidade e fontes.'})
+                except ValueError as exc:
+                    candidate['import_note']=str(exc)
+                    return
                 job['added']+=1
             else:
                 job['updated']+=1
@@ -1494,7 +1572,7 @@ class DiscoveryService:
                     site_verdict=candidate['site_verdict'], quality=candidate['quality'],
                     website_check_complete=candidate['website_check_complete'], research_snapshot=snapshot,
                     current_job_id=job['id'], site_expires_at=snapshot['expires_at'], researched_at=snapshot['at'], status='completed')
-            for key in ('details','evidence','page_notes','pages_read','coverage','site_checks'):
+            for key in ('details','evidence','page_notes','pages_read','coverage','site_checks','registry','domain_checks'):
                 if key in candidate:lead['discovery'][key]=candidate[key]
             self.store_lead(db,lead)
             candidate['lead_id']=lead['id']

@@ -35,6 +35,16 @@ Os resultados têm quatro filtros: site confirmado, possível site, nenhum site 
 
 Em pesquisas v2 concluídas, **Retomar inconclusivos** refaz somente os candidatos pendentes, preservando resultados e consultas bem-sucedidos. Verificações vencidas são refeitas. A retomada é uma ação manual e recebe um novo orçamento limitado; ela não cria tentativas automáticas infinitas.
 
+## Cadastro oficial de empresas (CNPJ)
+
+Quando `datasets/<cidade>.csv` existe, a pesquisa agendada parte dele em vez de procurar nomes na web. O arquivo é um extrato dos dados abertos de CNPJ da Receita Federal: registros ativos da cidade na classe CNAE 96.02 (cabeleireiros e outros tratamentos de beleza, como atividade principal ou secundária) cujo nome fantasia contém "barbearia", "barber" ou "barbeiro". Traz CNPJ, nome fantasia, endereço, telefone e data de abertura; não traz razão social nem e-mail. `tools/build_registry.py` gera o extrato e o workflow `registry.yml` o refaz mensalmente.
+
+Um negócio vindo do cadastro tem a identidade aceita pelo próprio registro, com confiança alta, e dispensa a consulta de identidade. A ordem é: bairro pedido primeiro, depois os mais antigos. Negócios já pesquisados ou cadastrados não se repetem. Esgotado o extrato, a pesquisa volta a procurar na web. Em uma amostra de um décimo da base de setembro de 2026, só 14 de 212 registros ativos do ramo em Osasco tinham nome fantasia; os demais (em geral MEIs) não aparecem no extrato e continuam dependendo da busca na web. Nome, endereço e telefone do cadastro entram como sugestões pendentes, como qualquer outra fonte.
+
+## Conferência direta de domínios
+
+Além das duas consultas de busca, a pesquisa testa até oito endereços prováveis montados a partir do nome (por exemplo `navalhadeouro.com.br` e `.com`). Para `.com.br`, consulta o registro.br: domínio livre conta como conferido; domínio registrado no mesmo CNPJ do negócio confirma site próprio; domínio de outro titular só conta se a página publicada for sobre o negócio na cidade, e nesse caso vira "possível site" para conferência. Se o registro.br estiver indisponível, a conferência é interrompida sem alterar o resultado das consultas.
+
 ## Google Maps direto
 
 O conector usa **Places API (New), Text Search**, com máscara de campos e paginação (até 3 páginas, no máximo 60 resultados da API por consulta). O endpoint local de detalhes consulta telefone, site, horário e avaliação sob demanda; esses campos podem gerar cobrança diferente no fornecedor. A chave pode ser configurada no campo de senha da tela Buscar negócios. Ela fica somente na memória do servidor até reiniciar e não retorna nas respostas da API local.

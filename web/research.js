@@ -69,6 +69,12 @@ function extendedFindings(info) {
   return `<details class="result-sources"><summary>Dados encontrados e conferência</summary><p class="field-help">${info.pages_read||0} páginas lidas. Concordâncias entre domínios ajudam a conferir, mas não confirmam os dados. Imagens são referências para revisão de uso.</p>${coverage?`<p class="field-help"><strong>${coverage.found.length}/10 tipos de informação encontrados · ${coverage.domains} domínios</strong><br>Encontrados: ${esc(coverage.found.join(', ')||'nenhum')}.<br>Não localizados: ${esc(coverage.missing.join(', ')||'nenhum')}.</p><details><summary>Consultas realizadas (${coverage.site_checks.length})</summary>${coverage.site_checks.map(check=>`<p class="field-help"><strong>${check.status==='completed'?'Consultada':'Indisponível'}</strong> · ${esc(check.query)} · página ${check.page} · ${check.results} retornos${check.warning?`<br>${esc(check.warning)}`:""}</p>`).join('')}</details>`:''}${(evidence.agreement||[]).map(e=>`<p class="field-help"><strong>${esc(fields[e.field]||e.field)}:</strong> ${esc(e.value)} · aparece em ${e.count} domínios</p>`).join('')}${(evidence.conflicts||[]).map(e=>`<p class="field-help"><strong>Possível divergência de ${esc(fields[e.field]||e.field)}:</strong> ${e.values.map(esc).join(' / ')}</p>`).join('')}${details.map(d=>`<a class="research-source" href="${esc(safeResearchURL(d.source))}" target="_blank" rel="noopener noreferrer"><span>${esc(labels[d.kind]||d.kind)}</span><strong>${esc(d.value)}</strong><small>Ver fonte · dado a conferir</small></a>`).join('')}${notes.map(n=>`<p class="field-help">${esc(n.reason)} <a href="${esc(safeResearchURL(n.url))}" target="_blank" rel="noopener noreferrer">Ver referência ↗</a></p>`).join('')}</details>`;
 }
 
+function researchFunnel(f) {
+  if(!f||!f.researched)return '';
+  const steps=[['pesquisados',f.researched],['identidade conferida',f.identity],['sem site',f.eligible],['importados',f.imported],['com dado confirmado',f.confirmed],['com prévia',f.preview]];
+  return `<section class="panel"><div class="panel-title"><h2>Funil das últimas pesquisas</h2></div><p>${steps.map(([label,n])=>`<strong>${n}</strong> ${label}`).join(' → ')}</p>${f.researched>=10&&!f.imported?'<p class="notice">Nenhum negócio importado nas últimas pesquisas. Confira as fontes e a regra de identidade.</p>':''}</section>`;
+}
+
 function discoveryPage() {
   const cfg=state.settings, available=state.search?.available, history=state.search_jobs||[];
   if(!searchJob&&history.length)setTimeout(()=>selectSearchJob(history[0].id),0);
@@ -85,12 +91,15 @@ function discoveryPage() {
         <label>Orçamento de consultas<input name="max_queries" type="number" min="10" max="500" value="60" required></label>
         <label class="checkbox-line"><input type="checkbox" name="force_refresh"> Ignorar evidências reaproveitáveis e consultar as fontes novamente</label>
         <fieldset class="source-options"><legend>Fontes da pesquisa</legend>${Object.entries(sourceLabels).map(([value,label])=>`<label><input type="checkbox" name="sources" value="${value}" checked ${value==='web'?'disabled':''}><span>${label}<small>${value==='web'?'Obrigatória para verificar site próprio':value==='maps'?(state.search?.maps_api?'Places API e referências públicas':'Referências públicas indexadas'):'Perfis públicos indexados'}</small></span></label>`).join('')}</fieldset>
+        <label class="checkbox-line"><input type="checkbox" name="use_registry" checked> Começar pelo cadastro oficial de empresas (CNPJ) quando houver</label>
+        <label class="checkbox-line"><input type="checkbox" name="probe_domains" checked> Conferir diretamente os endereços de site prováveis</label>
         <label class="checkbox-line"><input type="checkbox" name="auto_import" checked> Adicionar os resultados ao painel automaticamente</label>
         <p class="field-help">Mais páginas aumentam o tempo de pesquisa. Informações encontradas entram como sugestões pendentes.</p>
       </details>
       <button class="button primary" type="submit" ${!available?'disabled':''}>${icon('search')} Iniciar busca automática</button><p class="field-help search-duration">A pesquisa pode levar alguns minutos. Você pode acompanhar e cancelar abaixo.</p><p class="form-error" role="alert"></p>
     </form>
   </section>
+  ${researchFunnel(state.research_funnel)}
   <section id="search-job-area">${searchJob?renderSearchJob(searchJob):''}</section>
   <details class="panel quiet-details search-help"><summary>Sobre a busca e conexão com Google Maps</summary><div class="disclosure-body"><p>A busca pesquisa sites, contatos, serviços, preços, horários e agendamento na internet. Instagram, Facebook e referências do Maps são pesquisados por conteúdo público indexado, sem acesso a contas privadas.</p><p>Negócios com possível site ou checagem incompleta ficam fora da lista de oportunidades. Confira a identidade e os dados antes de usar.</p><h3>Google Maps direto</h3>${state.search?.maps_api?`<p>Chave configurada para consulta direta à Places API.</p><button class="text-button" data-action="search-disconnect-maps">Remover chave desta sessão</button>`:`<p>A busca pública funciona sem chave. A consulta direta à Places API requer uma chave do Google.</p><form data-maps-form><label>Chave da Places API<input name="key" type="password" required minlength="20" maxlength="200" autocomplete="off"></label><button class="button" type="submit">Conectar Google Maps</button><p class="field-help">A chave fica na memória do servidor até reiniciar.</p><p class="form-error" role="alert"></p></form>`}</div></details>
   ${history.length?`<details class="panel quiet-details search-history"><summary>Histórico de pesquisas (${history.length})</summary>${history.map(j=>`<button data-action="search-select" data-id="${j.id}" class="history-row"><div><strong>${esc(j.segment)} · ${esc(j.city)}${j.neighborhood?' · '+esc(j.neighborhood):''}</strong><small>${date(j.created_at)} · ${j.eligible_count||0} sem site identificado · ${j.result_count} pesquisados</small></div><span class="tag ${j.status==='completed'?'ready':''}">${jobLabels[j.status]||esc(j.status)}</span>${icon('arrow')}</button>`).join('')}</details>`:''}`;
@@ -182,7 +191,7 @@ async function handleSearchAction(button) {
     }
     if(action==='search-lead'){
       const lead=leadById(button.dataset.id);
-      searchJob=await api('/api/discovery/start',{city:lead.city,segment:lead.segment,lead_id:lead.id,limit:1,sources:Object.keys(sourceLabels),auto_import:true});
+      searchJob=await api('/api/discovery/start',{city:lead.city,segment:lead.segment,lead_id:lead.id,limit:1,sources:Object.keys(sourceLabels),auto_import:true,probe_domains:true});
       $('#modal').close();location.hash='discover';await refresh();startSearchPolling();notify('Pesquisa do negócio iniciada.');
     }
   }catch(error){notify(error.message,true);}finally{button.disabled=false;}
@@ -192,7 +201,7 @@ document.addEventListener('submit',async event=>{
   event.preventDefault();const button=$('[type=submit]',form),err=$('.form-error',form);button.disabled=true;err.textContent='';
   try{
     const fd=new FormData(form);
-    searchJob=await api('/api/discovery/start',{...Object.fromEntries(fd),sources:fd.getAll('sources'),auto_import:fd.has('auto_import'),force_refresh:fd.has('force_refresh'),limit:Number(fd.get('limit'))});
+    searchJob=await api('/api/discovery/start',{...Object.fromEntries(fd),sources:fd.getAll('sources'),auto_import:fd.has('auto_import'),use_registry:fd.has('use_registry'),probe_domains:fd.has('probe_domains'),force_refresh:fd.has('force_refresh'),limit:Number(fd.get('limit'))});
     await refresh();startSearchPolling();notify('Pesquisa adicionada à fila. Acompanhe os resultados abaixo.');
   }catch(error){err.textContent=error.message;}finally{button.disabled=false;}
 });

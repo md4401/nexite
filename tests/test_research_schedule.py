@@ -26,6 +26,7 @@ class ResearchScheduleTests(unittest.TestCase):
             'neighborhood': 'Centro',
             'page_limit': 6, 'search_pages': 1, 'max_queries': 60,
             'sources': ['maps', 'web', 'instagram', 'facebook'], 'auto_import': True,
+            'use_registry': True, 'probe_domains': True,
         })
         self.assertEqual(result['next_at'], '2026-10-07T12:00:00+00:00')
 
