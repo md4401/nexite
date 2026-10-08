@@ -38,6 +38,7 @@ FIELDS = {'name': 'Nome', 'address': 'Endereço', 'hours': 'Horário', 'services
 DEFAULTS = {'city': 'Osasco', 'segment': 'Barbearias', 'auto_preview': False, 'price': 497, 'monthly': 79, 'preview_days': 7}
 CSRF_SECRET = (os.environ.get('VITRINE_SESSION_SECRET') or secrets.token_hex(32)).encode()
 RATE_LIMITER = operations.RateLimiter()
+AUTH_FAILURES = operations.RateLimiter()
 
 
 def now():
@@ -128,16 +129,28 @@ def enriched(lead):
     return result
 
 
-def new_lead(db, values, demo=False):
+def listed(lead):
+    # The panel never reads these keys; the snapshot alone duplicates the whole research result.
+    result = enriched(lead)
+    if isinstance(result.get('discovery'), dict):
+        result['discovery'] = {k: v for k, v in result['discovery'].items() if k not in ('research_snapshot', 'site_checks')}
+    return result
+
+
+def lead_keys(db):
+    return {(old['name'].casefold(), old['city'].casefold())
+            for old in (json.loads(row['data']) for row in db.execute('SELECT data FROM leads'))}
+
+
+def new_lead(db, values, demo=False, known=None):
     name = str(values.get('name', '')).strip()[:160]
     if len(name) < 2:
         raise ValueError('Informe o nome do comércio.')
     cfg = settings(db)
     city = str(values.get('city') or cfg['city']).strip()[:100]
-    for row in db.execute('SELECT data FROM leads'):
-        old = json.loads(row['data'])
-        if old['name'].casefold() == name.casefold() and old['city'].casefold() == city.casefold():
-            raise ValueError('Esse nome já está cadastrado nessa cidade. Confira se é a mesma unidade.')
+    known = lead_keys(db) if known is None else known
+    if (name.casefold(), city.casefold()) in known:
+        raise ValueError('Esse nome já está cadastrado nessa cidade. Confira se é a mesma unidade.')
     phone = str(values.get('phone', '')).strip()[:30]
     lead = {'id': secrets.token_hex(8), 'name': name, 'city': city,
             'segment': str(values.get('segment') or cfg['segment']).strip()[:100],
@@ -146,6 +159,7 @@ def new_lead(db, values, demo=False):
             'preview': None, 'approval': None, 'proposal': None, 'demo': demo, 'archived': False,
             'created_at': now(), 'content_version': 1, 'revision': 0}
     store_lead(db, lead)
+    known.add((name.casefold(), city.casefold()))
     event(db, lead['id'], f"{name}: oportunidade cadastrada" + (' (exemplo fictício)' if demo else ''))
     return lead
 
@@ -238,7 +252,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(key, value)
         self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src https://www.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         self.end_headers()
-        self.wfile.write(raw)
+        if self.command != 'HEAD':
+            self.wfile.write(raw)
 
     def host_ok(self):
         allowed = {f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}'}
@@ -264,11 +279,34 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeError):
             return False
 
+    def client_ip(self):
+        forwarded = self.headers.get('X-Forwarded-For', '') if os.environ.get('VERCEL') else ''
+        return forwarded.split(',')[0].strip() or self.client_address[0]
+
+    def operator_denied(self, path):
+        """Return 0 for an allowed request, otherwise the HTTP status of the refusal."""
+        supplied = bool(self.headers.get('Authorization'))
+        client = self.client_ip()
+        # ponytail: per-instance memory; count in cloud_rate_limits if guessing spreads across instances.
+        if supplied and not AUTH_FAILURES.allow(client, limit=20, window=60, record=False):
+            return 429
+        if self.operator_ok(path):
+            return 0
+        if supplied:
+            AUTH_FAILURES.allow(client, limit=20, window=60)
+        return 401
+
+    def do_HEAD(self):
+        return self.do_GET()
+
     def do_GET(self):
         if not self.host_ok():
             return self.reply(403, {'error': 'Acesso disponível apenas pelo endereço local.'})
         path = urlparse(self.path).path
-        if not self.operator_ok(path):
+        denied = self.operator_denied(path)
+        if denied == 429:
+            return self.reply(429, {'error': 'Muitas tentativas. Aguarde um minuto.'})
+        if denied:
             return self.reply(401, {'error': 'Entre com o usuário e a senha da operação.'}, headers={'WWW-Authenticate': 'Basic realm="Nexite", charset="UTF-8"'})
         if path == '/comece':
             return self.reply(200, commerce.intake_page(csrf_token()), 'text/html; charset=utf-8')
@@ -306,7 +344,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {'error': 'Verificação inválida.'})
         if path == '/api/state':
             with connect() as db:
-                leads = [enriched(json.loads(r['data'])) for r in db.execute('SELECT data FROM leads ORDER BY rowid DESC')]
+                leads = [listed(json.loads(r['data'])) for r in db.execute('SELECT data FROM leads ORDER BY rowid DESC')]
                 events = [dict(r) for r in db.execute('SELECT * FROM events ORDER BY id DESC LIMIT 12')]
                 cfg = settings(db)
                 storage = 'postgres' if isinstance(db, database.PostgresConnection) else 'sqlite'
@@ -323,6 +361,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(404, {'error':str(exc)})
         if path.startswith('/preview/'):
             token = path.removeprefix('/preview/')
+            if not re.fullmatch(r'[A-Za-z0-9_-]{16,80}', token):
+                return self.reply(404, {'error': 'Demonstração não encontrada.'})
             with connect() as db:
                 for r in db.execute('SELECT data FROM leads'):
                     lead = json.loads(r['data'])
@@ -354,8 +394,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.host_ok():
             return self.deny_post(403, 'Endereço local inválido.')
         path = urlparse(self.path).path
-        if not self.operator_ok(path):
-            return self.deny_post(401, 'Autenticação necessária.')
+        denied = self.operator_denied(path)
+        if denied:
+            return self.deny_post(denied, 'Autenticação necessária.' if denied == 401 else 'Muitas tentativas. Aguarde um minuto.')
         if path.startswith('/webhooks/'):
             return self.handle_webhook(path)
         origin = self.headers.get('Origin')
@@ -457,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
     def public_client_allowed(self):
         if not (os.environ.get('NEXITE_DATABASE_URL') or os.environ.get('DATABASE_URL')):
             return RATE_LIMITER.allow(self.client_address[0], limit=10, window=60)
-        client = self.headers.get('X-Forwarded-For', self.client_address[0]).split(',')[0].strip() if os.environ.get('VERCEL') else self.client_address[0]
+        client = self.client_ip()
         instant = time.time()
         key = hashlib.sha256((client + ':' + str(int(instant // 60))).encode()).hexdigest()
         with connect() as db:
@@ -571,10 +612,10 @@ class Handler(BaseHTTPRequestHandler):
             rows = list(reader)
             if len(rows) > 200:
                 raise ValueError('Importe até 200 oportunidades por lote.')
-            added, rejected = 0, []
+            added, rejected, known = 0, [], lead_keys(db)
             for i, row in enumerate(rows, start=2):
                 try:
-                    new_lead(db, row)
+                    new_lead(db, row, known=known)
                     added += 1
                 except ValueError as e:
                     rejected.append({'line': i, 'reason': str(e)})
@@ -649,6 +690,25 @@ class Handler(BaseHTTPRequestHandler):
             lead['approval'] = None
             lead['proposal'] = None
             event(db,lead['id'],f"{lead['name']}: sugestão confirmada ({FIELDS[fact['field']]})")
+        elif action == 'confirm-corroborated':
+            groups = {}
+            for group in qualification.evaluate(lead)['corroborated_suggestions']:
+                groups.setdefault(group['field'], []).append(qualification._key(group['field'], group['value']))
+            # Two competing values for a single-valued field stay for individual review.
+            keys = {(field, key) for field, found in groups.items() for key in found
+                    if field not in qualification.SINGLE_FIELDS or len(found) == 1}
+            changed = 0
+            for fact in lead['facts']:
+                if (not fact['verified'] and (fact['field'], qualification._key(fact['field'], fact['value'])) in keys
+                        and (fact['field'] != 'name' or fact['value'].casefold() == lead['name'].casefold())):
+                    fact.update(verified=True, confirmed_at=now())
+                    changed += 1
+            if not changed:
+                raise ValueError('Nenhuma sugestão tem duas fontes independentes em acordo.')
+            lead['content_version'] += 1
+            lead['approval'] = None
+            lead['proposal'] = None
+            event(db, lead['id'], f"{lead['name']}: {changed} sugestões com duas fontes confirmadas pelo operador")
         elif action == 'consent':
             allowed = bool(data.get('allowed'))
             evidence = str(data.get('evidence', '')).strip()[:2000]
@@ -683,7 +743,7 @@ class Handler(BaseHTTPRequestHandler):
             event(db, lead['id'], f"{lead['name']}: " + ('arquivada' if lead['archived'] else 'restaurada'))
         else:
             raise ValueError('Ação inválida.')
-        if action in ('fact', 'remove-fact', 'confirm-fact', 'edit') and settings(db)['auto_preview'] and not blockers(lead) and not preview_current(lead):
+        if action in ('fact', 'remove-fact', 'confirm-fact', 'confirm-corroborated', 'edit') and settings(db)['auto_preview'] and not blockers(lead) and not preview_current(lead):
             make_preview(db, lead)
         store_lead(db, lead)
         return enriched(lead)

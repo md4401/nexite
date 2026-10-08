@@ -527,6 +527,8 @@ class CommerceService:
         return {'ok': True}
 
     def published(self, token):
+        if not re.fullmatch(r'[A-Za-z0-9_-]{16,80}', token):
+            return None
         with self.connect() as db:
             for row in db.execute("SELECT data FROM commerce_orders WHERE status='published'"):
                 order = json.loads(row[0])

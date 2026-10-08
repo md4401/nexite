@@ -154,6 +154,35 @@ class CloudDiscoveryTests(unittest.TestCase):
         self.service.init()
         self.assertEqual(self.service.read(running['id'])['status'], 'running')
 
+    def test_prune_keeps_recent_and_unfinished_research(self):
+        for index in range(6):
+            self.make_job('queued' if index == 0 else 'completed', id=f'job{index}')
+        self.assertEqual(self.service.prune(keep=2), 3)
+        with self.connect() as db:
+            kept = {row['id'] for row in db.execute('SELECT id FROM discovery_jobs')}
+        self.assertEqual(kept, {'job0', 'job4', 'job5'})
+
+    def test_stored_results_read_the_lead_table_once(self):
+        results = [{'name': f'Barbearia {index}', 'sources': [], 'website_check_complete': True,
+                    'website_assessment': 'not_found'} for index in range(5)]
+        self.make_job('completed', results=results)
+        statements = []
+        inner = self.service.connect
+
+        @contextmanager
+        def counting():
+            with inner() as db:
+                db.set_trace_callback(statements.append)
+                yield db
+        self.service.connect = counting
+        self.assertEqual(len(self.service.jobs()[0]['results']), 5)
+        self.assertEqual(sum('FROM leads' in sql for sql in statements), 1)
+
+    def test_accented_page_address_is_percent_encoded(self):
+        self.assertEqual(discovery.clean_url('https://example.com/barbearia-são-joão'),
+                         'https://example.com/barbearia-s%C3%A3o-jo%C3%A3o')
+        self.assertEqual(discovery.clean_url('https://example.com/a%20b'), 'https://example.com/a%20b')
+
 
 if __name__ == '__main__':
     unittest.main()

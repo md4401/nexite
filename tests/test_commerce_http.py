@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import sqlite3
 import tempfile
 import threading
@@ -150,6 +151,32 @@ class CommerceHttpTests(unittest.TestCase):
         with closing(sqlite3.connect(server.DB_PATH)) as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM commerce_messages').fetchone()[0], 0)
             self.assertEqual(db.execute('SELECT COUNT(*) FROM commerce_webhooks').fetchone()[0], 0)
+
+    def test_head_requests_answer_without_a_body(self):
+        status, headers, body = self.request('HEAD', '/comece')
+        self.assertEqual((status, body), (200, b''))
+        self.assertGreater(int(headers['Content-Length']), 0)
+
+    def test_malformed_public_tokens_are_not_found(self):
+        lead = self.add_lead('Barbearia Token', '11999990000')
+        with server.connect() as db:
+            lead['preview'] = {'token': 'a' * 32, 'created_at': server.now(), 'expires_at': '2999-01-01T00:00:00+00:00', 'content_version': 1}
+            server.store_lead(db, lead)
+        for path in ('/preview/caf\xe9', '/site/caf\xe9', '/preview/short'):
+            with self.subTest(path=path):
+                # http.client refuses non-ASCII request lines; real clients can still send them.
+                with socket.create_connection(('127.0.0.1', self.httpd.server_port), timeout=3) as raw:
+                    raw.sendall(f'GET {path} HTTP/1.1\r\nHost: {self.host}\r\n\r\n'.encode('latin-1'))
+                    self.assertIn(b' 404 ', raw.recv(64))
+
+    def test_repeated_wrong_passwords_lock_the_address_for_a_minute(self):
+        server.AUTH_FAILURES = operations.RateLimiter()
+        self.addCleanup(setattr, server, 'AUTH_FAILURES', operations.RateLimiter())
+        wrong = {'Authorization': 'Basic ' + base64.b64encode(b'admin:wrong-password').decode()}
+        self.assertEqual({self.request('GET', '/api/state', headers=wrong)[0] for _ in range(20)}, {401})
+        self.assertEqual(self.request('GET', '/api/state', headers=wrong)[0], 429)
+        self.assertEqual(self.request('GET', '/api/state', headers=self.admin_header())[0], 429)
+        self.assertEqual(self.request('GET', '/comece')[0], 200)
 
 
 if __name__ == '__main__':

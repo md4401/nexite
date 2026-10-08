@@ -20,8 +20,8 @@ from urllib import error, request, robotparser
 from urllib.parse import quote, unquote, urlencode, urljoin, urlparse, urlunparse
 
 SOURCE_NAMES = {'web': 'Web', 'instagram': 'Instagram', 'facebook': 'Facebook', 'maps': 'Google Maps'}
-SOCIAL = ('instagram.com', 'facebook.com', 'fb.com', 'fb.me', 'linktr.ee', 'wa.me', 'whatsapp.com', 'youtube.com', 'tiktok.com', 'linkedin.com', 'pinterest.com', 'x.com', 'twitter.com')
-DIRECTORIES = ('booksy.com', 'appbarber.com.br', 'solutudo.com.br', 'cylex.com.br', 'locaisdobrasil.com.br', 'starofservice.com.br', 'osascofacil.com.br', 'buscacidade.com.br', 'google.com', 'google.com.br', 'bing.com', 'yelp.com', 'guiamais.com.br', 'guiafacil.com', 'todosnegocios.com', 'fresha.com', 'trinks.com')
+SOCIAL = research_quality._SOCIAL + research_quality._HUBS
+DIRECTORIES = research_quality._LISTINGS + research_quality._BOOKING
 USER_AGENT = 'VitrineResearch/0.2 (public-business-research; local operator)'
 MAX_LEADS = 100
 MAX_PENDING = 10
@@ -35,6 +35,7 @@ RUNNING = {}
 RUN_LOCK = threading.RLock()
 LIVE_MAPS = {}  # Google Places content is transient and never copied into SQLite.
 DISCOVERY_LEASE_SECONDS = 240
+LEASE_CHECK_SECONDS = 5
 
 
 def cloud_mode():
@@ -51,18 +52,24 @@ class CloudStop:
         self.service, self.job_id, self.owner = service, job_id, owner
         self.deadline = time.monotonic() + max_seconds
         self.local = threading.Event()
+        self.checked = None
 
     def is_set(self):
         if self.local.is_set():
             return True
         if time.monotonic() >= self.deadline:
             raise CloudDeadlineExceeded()
+        # Every save re-checks the lease, so a short-lived cached answer cannot overwrite another worker.
+        if self.checked is not None and time.monotonic() - self.checked < LEASE_CHECK_SECONDS:
+            return False
         with self.service.connect() as db:
             row = db.execute('SELECT data FROM discovery_jobs WHERE id=?', (self.job_id,)).fetchone()
-        if not row:
+        job = json.loads(row['data']) if row else {}
+        if job.get('status') != 'running' or job.get('lease_owner') != self.owner:
+            self.local.set()
             return True
-        job = json.loads(row['data'])
-        return job.get('status') != 'running' or job.get('lease_owner') != self.owner
+        self.checked = time.monotonic()
+        return False
 
     def wait(self, timeout=None):
         if self.is_set():
@@ -116,7 +123,8 @@ def clean_url(url):
     # Read public pages only; some storefronts mutate carts through GET links.
     if re.search(r'(?:^|&)(?:add[-_]to[-_]cart|remove_item|delete|logout)=',unquote(parsed.query),re.I):
         return ''
-    return research_efficiency.canonical_url(urlunparse((parsed.scheme, parsed.netloc, parsed.path or '/', '', parsed.query, '')))[:2000]
+    path = quote(parsed.path or '/', safe="/%:@!$&'()*+,;=~-._")
+    return research_efficiency.canonical_url(urlunparse((parsed.scheme, parsed.netloc, path, '', parsed.query, '')))[:2000]
 
 
 def safe_url(url):
@@ -385,7 +393,7 @@ def suggested_facts(name, sources, city, city_checked=False):
             continue
         for phone in re.findall(r'(?:\+55\s*)?\(?\d{2}\)?[\s.-]*9?\d{4}[\s.-]*\d{4}\b', text):
             add('phone', phone, source['url'], 'trecho indexado')
-        match = re.search(r'\b(?:Rua|R\.|Avenida|Av\.|Alameda|Travessa)\s+[^.;|\n]{3,110}?[,\s]+\d{1,5}\b[^.;|\n]{0,45}', text, re.I)
+        match = re.search(r'\b(?:Rua|R\.|Avenida|Av\.?|Alameda|Travessa)\s+[^.;|\n]{3,110}?[,\s]+\d{1,5}\b[^.;|\n]{0,45}', text, re.I)
         if match:
             add('address', match[0], source['url'], 'trecho indexado')
         for term in SERVICES:
@@ -729,8 +737,21 @@ class DiscoveryService:
             sql = 'SELECT data FROM discovery_jobs ORDER BY rowid DESC' + ('' if full else ' LIMIT 12')
             jobs=[json.loads(r['data']) for r in db.execute(sql)]
             if not full:
-                for job in jobs:self.filter_results(db,job)
+                leads=self._leads(db)
+                for job in jobs:self.filter_results(db,job,leads)
             return jobs
+
+    @staticmethod
+    def _leads(db):
+        return [json.loads(row['data']) for row in db.execute('SELECT data FROM leads')]
+
+    def prune(self, keep=30):
+        """Drop finished research beyond the newest ones; the panel lists 12 and scheduling rotates 5 areas."""
+        active = tuple('%"status": "' + status + '"%' for status in ('queued', 'running', 'cancelling'))
+        with self.connect() as db:
+            old = [row['id'] for row in db.execute('SELECT id FROM discovery_jobs ORDER BY rowid DESC')][keep:]
+            return sum(db.execute('DELETE FROM discovery_jobs WHERE id=? AND data NOT LIKE ? AND data NOT LIKE ? AND data NOT LIKE ?',
+                                  (job_id, *active)).rowcount for job_id in old)
 
     def read(self, job_id):
         with self.connect() as db:
@@ -741,7 +762,7 @@ class DiscoveryService:
             self.filter_results(db,job)
             return job
 
-    def matching_lead(self, db, job, candidate):
+    def matching_lead(self, db, job, candidate, leads=None):
         if job.get('lead_id'):
             row=db.execute('SELECT data FROM leads WHERE id=?',(job['lead_id'],)).fetchone()
             lead = json.loads(row['data']) if row else None
@@ -751,9 +772,13 @@ class DiscoveryService:
             return lead
         if candidate.get('workflow_version') == 2:
             candidate.pop('_ambiguous_match', None)
+            pool = self._leads(db) if leads is None else leads
+            # A result already imported keeps pointing at its own record.
+            imported = next((lead for lead in pool if lead['id'] == candidate.get('lead_id')), None)
+            if imported:
+                return imported
             same, ambiguous = [], []
-            for row in db.execute('SELECT data FROM leads'):
-                lead = json.loads(row['data'])
+            for lead in pool:
                 if lead.get('demo'):
                     continue
                 relation = research_quality.identity_match(candidate, lead, job.get('city', ''))
@@ -767,14 +792,15 @@ class DiscoveryService:
                 candidate['_ambiguous_match'] = True
             return None
         # ponytail: local database scan; add indexed identity columns if the lead list becomes large.
-        for row in db.execute('SELECT data FROM leads'):
-            lead=json.loads(row['data'])
+        for lead in (self._leads(db) if leads is None else leads):
             if not lead['demo'] and normalize(lead['name'])==normalize(candidate['name']) and normalize(lead['city'])==normalize(job.get('city','')):
                 return lead
 
-    def filter_results(self, db, job):
+    def filter_results(self, db, job, leads=None):
+        if leads is None and job['results'] and not job.get('lead_id'):
+            leads=self._leads(db)
         for candidate in job['results']:
-            lead=self.matching_lead(db,job,candidate)
+            lead=self.matching_lead(db,job,candidate,leads)
             candidate['site_filter']=website_filter(candidate, bool(lead and lead['website_state']=='exists'))
         job['eligible_count']=sum(r['site_filter']['eligible'] for r in job['results'])
         job['excluded_count']=len(job['results'])-job['eligible_count']
@@ -853,7 +879,9 @@ class DiscoveryService:
         owner = secrets.token_hex(16)
         claimed = None
         with self.connect() as db:
-            rows = list(db.execute('SELECT id,data FROM discovery_jobs'))
+            # ponytail: text match on the stored JSON; add a status column if research volume grows.
+            rows = list(db.execute("SELECT id,data FROM discovery_jobs WHERE data LIKE ? OR data LIKE ?",
+                                   ('%"status": "queued"%', '%"status": "running"%')))
             candidates = []
             for row in rows:
                 job = json.loads(row['data'])

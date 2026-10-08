@@ -100,7 +100,7 @@ class RateLimiter:
         self._entries = OrderedDict()
         self._lock = threading.Lock()
 
-    def allow(self, key, limit=20, window=60):
+    def allow(self, key, limit=20, window=60, record=True):
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
             raise ValueError('limit must be a positive integer')
         if isinstance(window, bool) or not isinstance(window, (int, float)) or not math.isfinite(window) or window <= 0:
@@ -111,7 +111,7 @@ class RateLimiter:
             while hits and instant - hits[0] >= window:
                 hits.popleft()
             allowed = len(hits) < limit
-            if allowed:
+            if allowed and record:
                 hits.append(instant)
             self._entries[key] = hits
             if len(self._entries) > self._max_keys:

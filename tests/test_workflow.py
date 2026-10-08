@@ -151,6 +151,17 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'conflitantes'):
             self.act('preview')
 
+    def test_bulk_confirmation_only_takes_values_two_sources_agree_on(self):
+        for source in ('https://guia-um.example/p', 'https://guia-dois.example/p'):
+            self.act('fact', field='address', value='Rua de teste, 123', source=source, verified=False)
+            self.act('fact', field='services', value='Corte', source=source, verified=False)
+        self.act('fact', field='services', value='Barba', source='https://guia-um.example/p', verified=False)
+        self.act('confirm-corroborated')
+        confirmed = {(fact['field'], fact['value']) for fact in self.read()['facts'] if fact['verified']}
+        self.assertEqual(confirmed, {('address', 'Rua de teste, 123'), ('services', 'Corte')})
+        with self.assertRaisesRegex(ValueError, 'duas fontes'):
+            self.act('confirm-corroborated')
+
 
 if __name__ == '__main__':
     unittest.main()

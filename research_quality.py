@@ -8,19 +8,20 @@ from urllib.parse import urlsplit
 
 _GENERIC = {
     "barbearia", "barbearias", "barber", "barbershop", "shop", "de", "do", "da",
-    "em", "osasco", "sp", "sao", "paulo", "unidade", "oficial", "site", "home",
+    "em", "osasco", "sp", "sao", "paulo", "unidade", "oficial", "site", "home", "ltda", "eireli", "mei", "epp",
 }
 _ADDRESS_WORDS = {"rua", "r", "avenida", "av", "alameda", "travessa", "estrada", "rodovia"}
 _BOOKING = ("booksy.com", "appbarber.com.br", "fresha.com", "trinks.com")
 _SOCIAL = ("instagram.com", "facebook.com", "fb.com", "fb.me", "youtube.com", "tiktok.com",
            "linkedin.com", "pinterest.com", "x.com", "twitter.com")
 _HUBS = ("linktr.ee", "wa.me", "whatsapp.com", "beacons.ai", "bio.site")
-_DIRECTORIES = (
+_LISTINGS = (
     "solutudo.com.br",
     "cylex.com.br", "locaisdobrasil.com.br", "starofservice.com.br", "osascofacil.com.br",
     "buscacidade.com.br", "google.com", "google.com.br", "bing.com", "yelp.com", "yahoo.com", "duckduckgo.com",
-    "guiamais.com.br", "guiafacil.com", "todosnegocios.com", *_SOCIAL, *_HUBS, *_BOOKING,
+    "guiamais.com.br", "guiafacil.com", "todosnegocios.com",
 )
+_DIRECTORIES = (*_LISTINGS, *_SOCIAL, *_HUBS, *_BOOKING)
 _SITE_KINDS = {"identity_match", "official_link", "domain_match"}
 
 
@@ -126,6 +127,52 @@ def _address_key(value: object, city: object) -> str:
     if words and words[0] in _ADDRESS_WORDS:
         words[0] = {"r": "rua", "av": "avenida"}.get(words[0], words[0])
     return " ".join(words)
+
+
+def _street_key(value: object) -> str:
+    """Street name plus number, so the same address matches across differently formatted listings."""
+    words = _normalize(value).split()
+    if words and words[0] in _ADDRESS_WORDS:
+        words = words[1:]
+    for index, word in enumerate(words):
+        if index and word.isdigit() and len(word) <= 5:
+            street = [w for w in words[:index] if w not in ("n", "no", "numero")]
+            return " ".join(street) + " #" + word if street else ""
+    return ""
+
+
+def _listing_identity(name: str, city: str, sources: list[dict], facts: list[dict]) -> dict | None:
+    """Identity from directory or booking pages about this business, for places without a site of their own."""
+    found: dict[str, dict] = {}
+    for row in sources:
+        if _first_party_source(name, row):
+            continue
+        # The primary title segment must name this business; synthetic or list-page titles do not count.
+        title = re.split(r"\s+[-–—|]\s+|\s*\|\s*", str(row.get("title") or ""))[0]
+        if not _name_supported(name, title):
+            continue
+        read = row.get("access") == "read"
+        page = row.get("page_identity_facts") if isinstance(row.get("page_identity_facts"), dict) else {}
+        addresses = ([page.get("address")] if read else
+                     [fact.get("value") for fact in facts if fact.get("source") == row.get("url")])
+        context = " ".join(str(row.get(key) or "") for key in ("title", "snippet")) + " " + str(page.get("city") or "")
+        for address in addresses:
+            key = _street_key(address)
+            if key and _has_city(str(address) + " " + context, city):
+                entry = found.setdefault(key, {"hosts": set(), "read": False})
+                entry["hosts"].add(_host(row.get("url")))
+                entry["read"] = entry["read"] or read
+    if not found:
+        return None
+    if len(found) > 1:
+        return {"status": "ambiguous", "reason": "Listagens públicas apresentam endereços diferentes; conferir a unidade.",
+                "confidence": "low"}
+    entry = next(iter(found.values()))
+    # A single listing can be stale or belong to a namesake: require a distinctive name or a second site in agreement.
+    if len(entry["hosts"]) >= 2 or (entry["read"] and len(_tokens(name)) >= 2):
+        return {"status": "supported", "reason": "Nome, cidade e endereço completo conferem em listagem pública; conferir a unidade.",
+                "confidence": "medium"}
+    return None
 
 
 def _phone_key(value: object) -> str:
@@ -312,6 +359,9 @@ def identity_assessment(candidate: dict, city: str) -> dict:
         confidence = "high" if len(domains) > 1 and len(primary_phones) <= 1 else "medium"
         return {"status": "supported", "reason": "Nome, cidade e endereço completo conferem em fonte primária.",
                 "confidence": confidence}
+    listing = _listing_identity(name, city, sources, facts)
+    if listing:
+        return listing
     return {"status": "insufficient", "reason": "Falta uma fonte primária que confirme nome, cidade e endereço completo.",
             "confidence": "low"}
 

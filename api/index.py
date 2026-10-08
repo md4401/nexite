@@ -27,7 +27,10 @@ def tick():
     tasks = 0
     while tasks < 10 and time.monotonic() < deadline - 60 and server.COMMERCE.run_once():
         tasks += 1
-    scheduled = research_schedule.plan(cfg, server.DISCOVERY.jobs(full=True))
+    server.DISCOVERY.prune()
+    # Stored research is only read when a run can actually be due.
+    due = cfg.get('enabled') and cfg.get('research_enabled') and (cfg.get('next_research_at') or '') <= server.now()
+    scheduled = research_schedule.plan(cfg, server.DISCOVERY.jobs(full=True)) if due else {'due': False}
     if scheduled['due']:
         # Recheck under the database transaction lock before enqueueing.
         with server.connect() as db:

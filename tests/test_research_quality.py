@@ -209,6 +209,37 @@ class ResearchQualityTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertEqual(confidence_priority(record, CITY)["priority"], expected)
 
+    def listing(self, name="Espaço Vintage", **changes):
+        row = {"url": "https://www.solutudo.com.br/empresas/sp/osasco/espaco-vintage", "source": "web", "access": "read",
+               "title": "Espaço Vintage Barbearia em Osasco, SP | Barbearias | Solutudo", "snippet": "",
+               "page_identity_facts": {"name": name, "city": "Osasco", "address": "Avenida General Pedro Pinho, Nº 832 - Pestana"}}
+        row.update(changes)
+        return {"name": name, "city": CITY, "sources": [row], "facts": []}
+
+    def test_read_listing_supports_identity_of_a_business_without_site(self):
+        result = identity_assessment(self.listing(), CITY)
+        self.assertEqual((result["status"], result["confidence"]), ("supported", "medium"))
+
+    def test_listing_needs_a_distinctive_name_or_a_second_site(self):
+        single = self.listing("Sr Morais barbearia", title="Barbearia Morais em Osasco, SP | Solutudo")
+        self.assertEqual(identity_assessment(single, CITY)["status"], "insufficient")
+        other = {"url": "https://sites.appbarber.com.br/srmorais", "source": "web", "access": "indexed",
+                 "title": "Sr.Morais barbearia - Barbearia em Osasco/SP", "snippet": "Av. General Pedro Pinho, 832"}
+        single["sources"].append(other)
+        single["facts"].append({"field": "address", "value": "Av. General Pedro Pinho, 832", "source": other["url"]})
+        self.assertEqual(identity_assessment(single, CITY)["status"], "supported")
+
+    def test_listings_with_different_addresses_are_ambiguous(self):
+        record = self.listing()
+        record["sources"].append({**record["sources"][0], "url": "https://www.guiamais.com.br/espaco-vintage",
+                                  "page_identity_facts": {"name": "Espaço Vintage", "city": "Osasco", "address": "Rua da Estação, 55"}})
+        self.assertEqual(identity_assessment(record, CITY)["status"], "ambiguous")
+
+    def test_listing_page_that_does_not_name_the_business_is_ignored(self):
+        for title in ("Página consultada: Espaço Vintage", "Barbearias em Osasco | Solutudo"):
+            with self.subTest(title=title):
+                self.assertEqual(identity_assessment(self.listing(title=title), CITY)["status"], "insufficient")
+
 
 if __name__ == "__main__":
     unittest.main()

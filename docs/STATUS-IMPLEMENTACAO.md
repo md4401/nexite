@@ -1,5 +1,14 @@
 # Estado atual da produção — 7 de outubro de 2026
 
+Atualização de 8 de outubro de 2026, após bateria de testes:
+
+- **Exposição corrigida:** a hospedagem servia os arquivos do repositório (código, guias e esquema) como estáticos públicos. A pasta `public/` passa a ser a única saída estática.
+- **Pesquisa sem Maps:** a identidade agora também é aceita por listagem pública lida (regra em `PESQUISA.md`). Em um lote real de cinco candidatos no ambiente local, um foi importado como sugestão; o piloto anterior tinha importado zero. Endereços com acento deixaram de falhar na leitura. A chave do Maps segue recusada (HTTP 403).
+- **Banco:** o painel lê a tabela de cadastros uma vez por carregamento (antes, uma vez por resultado guardado); o worker só lê pesquisas guardadas quando há uma execução vencida ou em andamento; pesquisas concluídas além das 30 mais recentes são apagadas; a checagem de cancelamento consulta o banco no máximo a cada 5 segundos.
+- **Painel:** botão para confirmar de uma vez as sugestões em que duas fontes concordam; a lista deixa de enviar a cópia integral da pesquisa de cada cadastro; importação de CSV confere duplicidade em uma leitura.
+- **Robustez:** 20 senhas erradas por minuto bloqueiam o endereço por um minuto; tokens malformados respondem 404; requisições `HEAD` respondem sem corpo.
+- **Testes:** 153 testes locais; workflow `tests.yml` roda a suíte a cada push.
+
 Atualização da pesquisa: fluxo v2 publicado em `agendaiclinica.com`, com identidade conservadora, quatro estados de site, triagem antes do enriquecimento, cache válido por 7 dias, intervalo compartilhado, bairros alternados e retomada dos inconclusivos. Passaram 142 testes locais e 11 verificações no Neon isolado. O lote real de cinco candidatos concluiu 23 consultas/11 páginas, mas todos ficaram inconclusivos por identidade insuficiente; não houve importação ou atualização. O Maps continua com HTTP 403. Precisão real e amostra ampliada de 30 negócios ainda não estão validadas. Detalhes em `VALIDACAO.md` e funcionamento em `PESQUISA.md`.
 
 A aplicação está online na Vercel e conectada ao Neon `sparkling-lake-22429744`, branch `production`, usando a conexão pooled da role não proprietária `nexite_app`. O RLS com `FORCE` está ativo nas 14 tabelas. Foram migrados 14 leads; a primeira pesquisa concluída adicionou 2 e atualizou 1, totalizando 16. O SQLite local foi preservado.
