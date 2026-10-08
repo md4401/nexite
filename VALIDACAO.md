@@ -43,3 +43,10 @@ A evolução funcional e as dependências estão em `STATUS-IMPLEMENTACAO.md` e 
 - Corrigidos os avisos de ambiente local em Configurações; o backend informa o banco realmente conectado e a disponibilidade da hospedagem. Sete testes HTTP/serverless passaram após essa alteração, e a sintaxe JavaScript foi validada.
 - A publicação automática por Git do commit `175d9b6` ficou READY. O painel de Configurações foi conferido na produção em 1440×1000 e 390×844: banco Postgres, hospedagem ativa, pesquisa ativa, 16 leads, vendas reais desativadas e oferta sem aprovação; nenhum erro, aviso local obsoleto ou transbordamento horizontal. Relatório: `test-output/production-settings-validation.json`.
 - Arquivos privados temporários com URLs de migração/validação foram removidos. `.env.vercel`, banco local e backups continuam privados e fora do Git.
+
+## Domínio agendaiclinica.com
+
+- Domínio raiz e `www` vinculados e verificados na Vercel; `www` redireciona ao domínio raiz. O DNS existente na Hostinger foi preservado.
+- HTTPS real: saúde e formulário 200; painel/API privada e cron sem autorização 401; acesso autenticado 200 com 16 leads e origem pública `https://agendaiclinica.com`.
+- Configurações conferidas em 1440×1000 e 390×844, sem erros ou overflow. Provedores comerciais continuam desativados. Relatórios: `test-output/domain-http-validation.json` e `test-output/domain-settings-validation.json`.
+- Worker atualizado para o novo domínio; execução manual `37714688307` concluída com sucesso. Aplicação continua na Vercel e banco no Neon.

@@ -2,7 +2,7 @@
 
 ## Instalação online atual
 
-A produção usa Vercel e Postgres no Neon. O endereço e as verificações estão em `NUVEM.md`; as pendências para vender estão em `GUIA-ATIVACAO.md`. O painel online exige usuário `admin` e a senha privada configurada na hospedagem. A cópia local dessa configuração está em `.env.vercel`, ignorado pelo Git; não distribua esse arquivo.
+A produção usa Vercel e Postgres no Neon. O domínio `agendaiclinica.com` está registrado na Hostinger, com DNS apontado à Vercel; `www.agendaiclinica.com` está configurado para redirecionar ao domínio raiz. A hospedagem continua na Vercel, sem migração para a Hostinger. O endereço canônico é `https://agendaiclinica.com`; o acesso HTTPS foi validado em computador e celular. Veja `NUVEM.md` para o estado e `GUIA-ATIVACAO.md` para as pendências de venda. O painel online exige usuário `admin` e a senha privada configurada na hospedagem. A cópia local dessa configuração está em `.env.vercel`, ignorado pelo Git; não distribua esse arquivo.
 
 A pesquisa online está habilitada com limite de cinco negócios a cada 24 horas. O workflow `.github/workflows/nexite-worker.yml` chama o worker a cada hora e também permite execução manual. O segredo `NEXITE_CRON_SECRET` do GitHub corresponde ao `CRON_SECRET` da Vercel; após uma rotação, atualize ambos. A chamada diária da Vercel é uma alternativa. Pesquisas longas salvam o progresso e continuam na próxima execução. As vendas reais permanecem desativadas.
 
@@ -36,7 +36,7 @@ Preencha somente credenciais de serviços que foram configurados pelo responsáv
 
 - `VITRINE_OPERATOR_PASSWORD`, com pelo menos 16 caracteres;
 - `VITRINE_SESSION_SECRET`, com pelo menos 32 caracteres;
-- `VITRINE_PUBLIC_BASE`, uma origem HTTPS como `https://vitrine.exemplo`, sem caminho.
+- `VITRINE_PUBLIC_BASE`, a origem HTTPS pública; em produção está configurada como `https://agendaiclinica.com`.
 
 O operador administra suas contas, credenciais, permissões, oferta e orçamento. Não compartilhe `.env`, tokens, senhas ou segredos em chamados e registros.
 
@@ -54,7 +54,7 @@ O painel usa HTTP Basic com usuário `admin` e a senha em `VITRINE_OPERATOR_PASS
 
 O fluxo disponível começa em `/comece`. O responsável informa os dados e autoriza contato. A declaração não confirma a identidade: o portal privado só deve confirmar o telefone quando o cliente iniciar a conversa no WhatsApp com a mensagem que contém o token. O webhook `/webhooks/whatsapp` confere a assinatura e o número configurado antes de validar o cadastro e registrar a autorização.
 
-Com a oferta aprovada, automação habilitada e condições de operação real configuradas, o cliente abre o portal, confere a demonstração e aprova aquela versão. A aprovação cria uma tarefa de checkout. O retorno do checkout não confirma pagamento; `/webhooks/mercadopago` verifica a assinatura e a aplicação consulta o pagamento ao provedor antes de registrar a confirmação. A tarefa de entrega só publica a versão aprovada após essa confirmação. Configure as URLs públicas completas dos dois webhooks no serviço correspondente e proteja os respectivos segredos no ambiente do servidor.
+Com a oferta aprovada, automação habilitada e condições de operação real configuradas, o cliente abre o portal, confere a demonstração e aprova aquela versão. A aprovação cria uma tarefa de checkout. O retorno do checkout não confirma pagamento; `/webhooks/mercadopago` verifica a assinatura e a aplicação consulta o pagamento ao provedor antes de registrar a confirmação. A tarefa de entrega só publica a versão aprovada após essa confirmação. Os callbacks de produção usam `https://agendaiclinica.com/webhooks/whatsapp` e `https://agendaiclinica.com/webhooks/mercadopago`; configure-os no serviço correspondente e proteja os respectivos segredos no ambiente do servidor.
 
 Antes da criação de um pedido, o cliente pode corrigir endereço, serviços e horário no portal até duas vezes. Cada correção gera uma nova versão e invalida a aprovação anterior. Depois que existe um pedido, uma correção é registrada como exceção para análise humana e não altera automaticamente o pedido.
 
