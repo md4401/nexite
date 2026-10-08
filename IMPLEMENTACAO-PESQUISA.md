@@ -13,7 +13,8 @@ Implementada em 7 de outubro de 2026. A mudança usa o banco e o worker existent
 
 ## Verificação
 
-- 141 testes locais passaram, incluindo oito testes do fluxo completo e casos de identidade, cache, falhas, retomada seletiva e evidências vencidas.
+- 142 testes locais passaram, incluindo nove testes do fluxo completo e casos de identidade, cache, falhas, retomada seletiva, evidências vencidas e intervalo compartilhado entre workers.
+- Dez testes passaram em uma branch temporária do Neon, usando a role da aplicação e conexão pooled. Incluem gravação, importação, cache, retomada e reserva persistente de consultas; provedores externos foram simulados.
 - Interface sintética verificada em 1440×1000 e 390×844, com quatro filtros e detalhes acessíveis, sem erros ou transbordamento.
 - Comparação sintética: 36 consultas no fluxo anterior contra 10 no novo, em quatro cenários fixos. Não representa economia ou precisão comprovadas em produção.
 - Backup privado da produção criado antes da publicação; nenhuma pesquisa antiga estava ativa.

@@ -1018,9 +1018,14 @@ class DiscoveryService:
                 job['queries']+=1
                 if attempt:job['retries']=job.get('retries',0)+1
             delay = RETRY_DELAY * (2 ** (attempt - 1)) if attempt else QUERY_INTERVAL
-            if modern and QUERY_INTERVAL > 0:
-                delay = max(delay, research_efficiency.reserve_query_slot(self.connect, interval=QUERY_INTERVAL))
             try:
+                if modern and QUERY_INTERVAL > 0:
+                    if attempt and stop.wait(delay):
+                        job['queries'] -= 1
+                        job['retries'] -= 1
+                        return [],None
+                    # Reserve after backoff; a minimum delay on a reserved slot lets workers collide.
+                    delay = research_efficiency.reserve_query_slot(self.connect, interval=QUERY_INTERVAL)
                 if stop.wait(delay):
                     job['queries'] -= 1
                     if attempt: job['retries'] -= 1

@@ -195,6 +195,18 @@ class DiscoveryV2Tests(unittest.TestCase):
         self.assertFalse(completed_queries.intersection(calls[before_resume:]))
         self.assertEqual(saved['results'][0]['identity']['status'], 'supported')
 
+    def test_query_waits_for_distinct_shared_slots(self):
+        job = self.job('shared-slots')
+        stop = threading.Event()
+        with patch.dict(discovery.RUNNING, {job['id']:stop}), patch.object(discovery, 'QUERY_INTERVAL', 1), \
+             patch.object(stop, 'wait', return_value=False) as wait, patch('discovery.search', return_value=[]):
+            self.service.query('first', 'web', job)
+            self.service.query('second', 'web', job)
+        delays = [call.args[0] for call in wait.call_args_list]
+        self.assertEqual(delays[0], 0)
+        self.assertGreater(delays[1], .8)
+        self.assertEqual(job['queries'], 2)
+
     def test_old_interrupted_candidate_rechecks_expired_evidence(self):
         job = self.job('old-interrupted', created_at=(datetime.now(timezone.utc) - timedelta(days=8)).isoformat())
         seed = job['candidates'][0]
