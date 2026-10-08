@@ -60,8 +60,10 @@ function render() {
   $('.operator-avatar').setAttribute('aria-current',current==='settings'?'page':'false');
   $('#content').innerHTML = ({overview:overview,discover:discoveryPage,leads:leadsPage,previews:previewsPage,sales:salesPage,settings:settingsPage}[current])();
 }
+// What can be worked on now comes first: form requests, then the review queue, then the rest of the pilot segment.
+function priority(l) { return (l.intake && !l.contact_allowed ? 4 : 0) + (l.awaiting_review ? 2 : 0) + (l.in_pilot ? 1 : 0); }
 function overview() {
-  const leads=active();
+  const leads=[...active()].sort((a,b)=>priority(b)-priority(a));
   const next=leads.find(l=>!l.demo&&l.stage==='research')||leads.find(l=>!l.demo)||leads[0];
   const pending=next?.facts.filter(f=>!f.verified).length||0;
   const action=next?.preview_current?'Revisar demonstração':next?.ready?'Preparar demonstração':'Revisar informações';
@@ -76,7 +78,7 @@ function overview() {
       ${leads.length?compactRows(leads.slice(0,5)):`<div class="empty-compact"><h3>Comece encontrando um negócio.</h3><p>Pesquise na sua região ou cadastre um comércio que você já conhece.</p><button class="button" data-action="new">Cadastro manual</button></div>`}
     </section>
     <section class="panel next-step"><span class="section-label">PRÓXIMO PASSO</span>
-      ${next?`<h2>${action}</h2><p>Confira os dados de <strong>${esc(next.name)}</strong>${next.demo?' — exemplo fictício':''} para avançar.</p><span class="tag ${next.stage}">${esc(stages[next.stage])}</span>${pending?`<p class="field-help">${pending} informações aguardando conferência.</p>`:''}<button class="button" data-action="detail" data-id="${next.id}">Abrir oportunidade ${icon('arrow')}</button>`:`<h2>Encontre seu primeiro comércio</h2><p>A busca reúne negócios e informações para você conferir.</p><a class="text-button" href="#discover">Iniciar pesquisa →</a><details class="example-help"><summary>Conhecer com exemplos</summary><p class="field-help">Cadastros fictícios para explorar o fluxo.</p><button class="button" data-action="demo">Carregar exemplos fictícios</button></details>`}
+      ${next?`<h2>${action}</h2><p>Confira os dados de <strong>${esc(next.name)}</strong>${next.demo?' — exemplo fictício':''} para avançar.</p><span class="tag ${next.stage}">${esc(stages[next.stage])}</span>${pending?`<p class="field-help">${pending} informações aguardando conferência.</p>`:''}${reviewQueue().length?`<p class="field-help">${reviewQueue().length} na fila de conferência de presença digital.</p>`:''}<button class="button" data-action="detail" data-id="${next.id}">Abrir oportunidade ${icon('arrow')}</button>`:`<h2>Encontre seu primeiro comércio</h2><p>A busca reúne negócios e informações para você conferir.</p><a class="text-button" href="#discover">Iniciar pesquisa →</a><details class="example-help"><summary>Conhecer com exemplos</summary><p class="field-help">Cadastros fictícios para explorar o fluxo.</p><button class="button" data-action="demo">Carregar exemplos fictícios</button></details>`}
     </section>
   </div>`;
 }
@@ -87,7 +89,7 @@ function leadsPage() {
   let leads = state.leads.filter(l=>filter==='archived'?l.archived:!l.archived && (filter==='all'||l.stage===filter));
   leads = leads.filter(l=>`${l.name} ${l.city} ${l.segment}`.toLowerCase().includes(query.toLowerCase()));
   // Form requests first, then the strongest public signals: that is who to look at next.
-  const rank = l => (l.intake && !l.contact_allowed ? 1000 : 0) + (l.discovery?.commercial?.score || 0);
+  const rank = l => (l.intake && !l.contact_allowed ? 1000 : 0) + (l.in_pilot ? 200 : 0) + (l.discovery?.commercial?.score || 0);
   leads = [...leads].sort((a,b)=>rank(b)-rank(a));
   return `${heading('','Oportunidades','Pesquise, confira os dados e acompanhe cada comércio.',`${reviewQueue().length?`<button class="button" data-action="detail" data-id="${reviewQueue()[0].id}">Conferir fila (${reviewQueue().length})</button>`:''}<button class="button" data-action="import">${icon('upload')} Importar CSV</button><button class="button primary" data-action="search-new">${icon('search')} Buscar negócios</button>${newButton()}`)}
 

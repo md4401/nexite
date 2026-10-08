@@ -134,6 +134,7 @@ def enriched(lead):
     result['contact_allowed'] = bool(lead['consent']['allowed'] and not lead['archived'] and not lead['demo'])
     result['qualification'] = qualification.evaluate(lead)
     result['awaiting_review'] = qualification.awaiting_review(lead)
+    result['in_pilot'] = qualification.in_pilot(lead.get('segment'))
     if lead['archived']:
         result['stage'] = 'archived'
     elif lead.get('proposal'):

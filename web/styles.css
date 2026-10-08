@@ -81,6 +81,7 @@ main{max-width:1160px;padding:42px 24px 36px}
 .summary-strip>:hover span{color:var(--blue);text-decoration:underline}
 .dashboard-grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:24px;align-items:start}
 .compact-row{padding:19px 24px;gap:13px;min-height:82px}
+.row-business{flex:1}
 .row-business strong{font-size:14px;font-weight:600;line-height:1.5}
 .row-business small{font-size:12px;color:var(--muted);line-height:1.5}
 .row-tags{display:flex;gap:5px}

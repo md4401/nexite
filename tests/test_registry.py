@@ -257,6 +257,7 @@ class RegistryTests(unittest.TestCase):
             pet['discovery'] = {'at': discovery.timestamp()}
             server.store_lead(db, pet)
         self.assertEqual((server.enriched(lead)['awaiting_review'], server.enriched(pet)['awaiting_review']), (True, False))
+        self.assertEqual((server.enriched(lead)['in_pilot'], server.enriched(pet)['in_pilot']), (True, False))
         with patch('discovery.service_status', return_value={'available': True}), patch.object(self.service, 'ensure_worker'):
             self.assertIsNone(self.service.start_scheduled(request))
             # One click per business shortens the queue: a checked one stops counting.
