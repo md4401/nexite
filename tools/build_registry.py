@@ -14,6 +14,7 @@ import io
 import json
 import re
 import tempfile
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -46,12 +47,31 @@ def latest_month():
     return max(months)
 
 
+def download(path, archive):
+    """Fetch into an open file, resuming where a stalled connection stopped (the share stalls often)."""
+    size = failures = 0
+    while True:
+        try:
+            with fetch(path, headers={'Range': f'bytes={size}-'} if size else None) as response:
+                if size and response.status != 206:  # server ignored the range: start over
+                    archive.seek(0); archive.truncate(); size = 0
+                while chunk := response.read(1 << 20):
+                    archive.write(chunk)
+                    size += len(chunk)
+                    failures = 0
+            return
+        except (OSError, EOFError, ValueError) as exc:  # timeouts, resets and incomplete reads
+            failures += 1
+            if failures > 15:
+                raise
+            print(f'{path}: {type(exc).__name__} at {size >> 20} MB, retry {failures}', flush=True)
+            time.sleep(min(60, 5 * failures))
+
+
 def rows(month, name):
     """Yield CSV rows of one archive without keeping it after the loop ends."""
     with tempfile.TemporaryFile() as archive:
-        with fetch(f'{month}/{name}') as response:
-            while chunk := response.read(1 << 20):
-                archive.write(chunk)
+        download(f'{month}/{name}', archive)
         with zipfile.ZipFile(archive) as bundle:
             for member in bundle.namelist():
                 with bundle.open(member) as raw:
@@ -106,9 +126,10 @@ def main():
         print(f'Estabelecimentos{index}: ' + ', '.join(f'{name} {len(items)}' for name, items in part.items()), flush=True)
         return part
 
-    # The share serves each connection slowly (the first archive alone took 45 minutes), so fetch several at once.
+    # The share serves each connection slowly (the first archive alone took 45 minutes) and stalls when
+    # pushed: four connections timed out within minutes, so two, each able to resume.
     found = {name: {} for name in SEGMENTS}
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         for part in pool.map(collect, range(first, last + 1)):
             for name, items in part.items():
                 found[name].update(items)
