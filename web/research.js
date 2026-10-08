@@ -1,6 +1,61 @@
-let searchJob = null, searchTimer = null, completedRefresh = '';
+let searchJob = null, searchTimer = null, completedRefresh = '', searchStatusJobId = '', searchStatusFilter = 'all';
 const sourceLabels = {web:'Internet',instagram:'Instagram',facebook:'Facebook',maps:'Google Maps'};
 const jobLabels = {queued:'Na fila',running:'Pesquisando',completed:'Concluída',empty:'Sem resultados',failed:'Falhou',cancelled:'Cancelada',interrupted:'Interrompida'};
+const siteVerdictLabels = {with_site:'Site próprio identificado',possible_site:'Possível site próprio',no_site_found:'Nenhum site identificado',unresolved:'Inconclusivo'};
+const stageLabels = {discovery:'Descoberta',identity:'Identidade',site:'Verificação de site',read:'Leitura das fontes',enrichment:'Complemento',enrich:'Complemento',complete:'Concluída',done:'Concluída',supported:'Identidade compatível',ambiguous:'Unidade ambígua',insufficient:'Evidência insuficiente'};
+const confidenceLabels = {high:'Alta',medium:'Média',low:'Baixa',alta:'Alta',media:'Média',média:'Média',baixa:'Baixa'};
+
+function siteVerdict(result) {
+  const status=result.workflow_version===2&&result.site_filter?.status?result.site_filter.status:result.site_verdict?.status;
+  if(siteVerdictLabels[status])return {status,label:siteVerdictLabels[status],reason:result.site_filter?.reason||result.site_verdict?.reason||''};
+  const legacy=result.site_filter?.status||result.website_assessment;
+  if(legacy==='possible_site'||legacy==='possible')return {status:'possible_site',label:siteVerdictLabels.possible_site,reason:result.site_filter?.reason||result.assessment_label||''};
+  if(legacy==='no_site_found'||(legacy==='not_found'||legacy==='social_only')&&result.website_check_complete)return {status:'no_site_found',label:siteVerdictLabels.no_site_found,reason:result.site_filter?.reason||result.assessment_label||''};
+  if(legacy==='unresolved')return {status:'unresolved',label:siteVerdictLabels.unresolved,reason:result.site_filter?.reason||result.assessment_label||''};
+  if(legacy==='with_site')return {status:'with_site',label:'Site próprio identificado ou possível (pesquisa antiga)',reason:result.site_filter?.reason||''};
+  if(result.website_candidates?.length)return {status:'possible_site',label:siteVerdictLabels.possible_site,reason:result.assessment_label||''};
+  return {status:'unresolved',label:siteVerdictLabels.unresolved,reason:result.assessment_label||'A pesquisa antiga não registrou uma classificação detalhada.'};
+}
+function confidenceLabel(value) { return confidenceLabels[String(value||'').trim().toLowerCase()]||''; }
+function stageLabel(value) { const key=String(value||'').trim();return stageLabels[key.toLowerCase()]||key.replace(/[_-]+/g,' '); }
+function candidateNextAction(result, verdict) {
+  return result.quality?.next_action||result.site_verdict?.reason||result.identity?.reason||verdict.reason||
+    (verdict.status==='no_site_found'?'Confira identidade e dados antes de preparar uma proposta.':'Revise a identidade e a evidência de site antes de avançar.');
+}
+function sourceAccessLabel(source) {
+  const access=({read:'Página lida',indexed:'Referência indexada',unavailable:'Indisponível'})[source.access]||'';
+  return source.read_status==='unavailable'&&source.access!=='read'?`${access||'Referência'} · leitura indisponível`:access;
+}
+function renderSource(source) {
+  const href=safeResearchURL(source.url), access=sourceAccessLabel(source), at=source.at?date(source.at):'';
+  const meta=[access,at].filter(Boolean).join(' · ')||'Registro anterior sem estado de acesso';
+  return `<a class="research-source" ${href?`href="${esc(href)}" target="_blank" rel="noopener noreferrer"`:''}><span>${esc(sourceLabels[source.source]||source.source||'Fonte')} · ${esc(meta)}</span><strong>${esc(source.title||source.url||'Fonte sem título')}</strong><small>${esc(source.snippet||source.url||'')}</small></a>`;
+}
+function renderCandidateEvidence(result) {
+  const verdict=result.site_verdict||{}, evidence=Array.isArray(verdict.evidence)?verdict.evidence:verdict.evidence?[verdict.evidence]:[];
+  if(!evidence.length&&!result.identity?.reason)return '';
+  return `<details><summary>Ver evidências de identidade e site</summary>${result.identity?.reason?`<p class="field-help"><strong>Identidade:</strong> ${esc(result.identity.reason)}</p>`:''}${evidence.map(item=>{
+    if(typeof item==='string')return `<p class="field-help">${esc(item)}</p>`;
+    const href=safeResearchURL(item?.url), text=item?.reason||item?.title||item?.value||item?.source||'';
+    return `<p class="field-help">${esc(text)}${href?` · <a href="${esc(href)}" target="_blank" rel="noopener noreferrer">Abrir evidência ↗</a>`:''}</p>`;
+  }).join('')}</details>`;
+}
+function renderResearchMetrics(metrics) {
+  if(!metrics||typeof metrics!=='object')return '';
+  const stages=metrics.stages&&typeof metrics.stages==='object'?Object.entries(metrics.stages):[];
+  const summary=[Number.isFinite(metrics.queries_avoided)?`${metrics.queries_avoided} consultas evitadas`:null,
+    Number.isFinite(metrics.reused_candidates)?`${metrics.reused_candidates} candidatos reaproveitados`:null].filter(Boolean);
+  if(!summary.length&&!stages.length)return '';
+  const details=stages.map(([name,value])=>{
+    if(!value||typeof value!=='object')return `<li><strong>${esc(stageLabel(name))}:</strong> ${esc(value)}</li>`;
+    const fields=[['queries','consultas'],['pages_read','páginas'],['candidates','candidatos'],['reused','reaproveitados'],['unavailable','indisponíveis']]
+      .filter(([key])=>Number.isFinite(value[key])).map(([key,label])=>`${value[key]} ${label}`);
+    if(value.status)fields.push(String(value.status));
+    if(Number.isFinite(value.seconds))fields.push(`${value.seconds.toFixed(1)} s em consultas`);
+    return `<li><strong>${esc(stageLabel(name))}:</strong> ${esc(fields.join(' · ')||'registrada')}</li>`;
+  }).join('');
+  return `<details class="result-sources"><summary>Detalhes da pesquisa</summary>${summary.length?`<p class="field-help">${esc(summary.join(' · '))}</p>`:''}${details?`<ul>${details}</ul>`:''}</details>`;
+}
 
 function safeResearchURL(value) {
   try { const url=new URL(value);return ['http:','https:'].includes(url.protocol)&&!url.username&&!url.password?url.href:''; }
@@ -22,12 +77,13 @@ function discoveryPage() {
   <section class="panel research-form"><div class="panel-title"><h2>Onde vamos procurar?</h2><span class="tag">${available?'Busca disponível':'Busca indisponível'}</span></div>
     <form data-search-form>
       <div class="field-pair"><label>Cidade<input name="city" required maxlength="100" value="${esc(cfg.city)}"></label><label>Segmento<input name="segment" required maxlength="100" value="${esc(cfg.segment)}"></label></div>
-      <div class="field-pair"><label>Bairro (opcional)<input name="neighborhood" maxlength="100" placeholder="Ex.: Centro"></label><label>Negócios por lote<select name="limit" aria-label="Negócios por lote">${[3,6,12,25,50,100].map(n=>`<option ${n===6?'selected':''}>${n}</option>`).join('')}</select></label></div>
+      <div class="field-pair"><label>Bairro (opcional)<input name="neighborhood" maxlength="100" placeholder="Ex.: Centro"></label><label>Negócios por lote<select name="limit" aria-label="Negócios por lote">${[3,5,6,12,25,50,100].map(n=>`<option ${n===5?'selected':''}>${n}</option>`).join('')}</select></label></div>
       <p class="search-filter">${icon('check')} Filtro ativo: apenas comércios sem site próprio encontrado.</p>
       <details class="search-options"><summary>Ampliar a pesquisa</summary>
         <label>Bairros adicionais<textarea name="neighborhoods" maxlength="800" placeholder="Até 8 bairros, separados por vírgula"></textarea></label>
-        <div class="field-pair"><label>Páginas por negócio<input name="page_limit" type="number" min="1" max="16" value="12" required></label><label>Páginas de resultados<input name="search_pages" type="number" min="1" max="3" value="2" required></label></div>
-        <label>Orçamento de consultas<input name="max_queries" type="number" min="10" max="500" value="500" required></label>
+        <div class="field-pair"><label>Páginas por negócio<input name="page_limit" type="number" min="1" max="16" value="6" required></label><label>Páginas de resultados<input name="search_pages" type="number" min="1" max="3" value="1" required></label></div>
+        <label>Orçamento de consultas<input name="max_queries" type="number" min="10" max="500" value="60" required></label>
+        <label class="checkbox-line"><input type="checkbox" name="force_refresh"> Ignorar evidências reaproveitáveis e consultar as fontes novamente</label>
         <fieldset class="source-options"><legend>Fontes da pesquisa</legend>${Object.entries(sourceLabels).map(([value,label])=>`<label><input type="checkbox" name="sources" value="${value}" checked ${value==='web'?'disabled':''}><span>${label}<small>${value==='web'?'Obrigatória para verificar site próprio':value==='maps'?(state.search?.maps_api?'Places API e referências públicas':'Referências públicas indexadas'):'Perfis públicos indexados'}</small></span></label>`).join('')}</fieldset>
         <label class="checkbox-line"><input type="checkbox" name="auto_import" checked> Adicionar os resultados ao painel automaticamente</label>
         <p class="field-help">Mais páginas aumentam o tempo de pesquisa. Informações encontradas entram como sugestões pendentes.</p>
@@ -40,12 +96,33 @@ function discoveryPage() {
   ${history.length?`<details class="panel quiet-details search-history"><summary>Histórico de pesquisas (${history.length})</summary>${history.map(j=>`<button data-action="search-select" data-id="${j.id}" class="history-row"><div><strong>${esc(j.segment)} · ${esc(j.city)}${j.neighborhood?' · '+esc(j.neighborhood):''}</strong><small>${date(j.created_at)} · ${j.eligible_count||0} sem site identificado · ${j.result_count} pesquisados</small></div><span class="tag ${j.status==='completed'?'ready':''}">${jobLabels[j.status]||esc(j.status)}</span>${icon('arrow')}</button>`).join('')}</details>`:''}`;
 }
 
+function renderCandidateResult(result,index,job,running) {
+  const verdict=siteVerdict(result), quality=result.quality||{}, identity=result.identity||{};
+  const sources=Array.isArray(result.sources)?result.sources:[], facts=Array.isArray(result.facts)?result.facts:[];
+  const eligible=result.site_filter?.eligible===true, identityConfidence=confidenceLabel(quality.identity_confidence||identity.confidence), siteConfidence=confidenceLabel(quality.site_confidence);
+  const priority=({high:'Alta',medium:'Média',low:'Baixa'})[String(quality.priority||'').toLowerCase()];
+  const sourceTags=[...new Set(sources.map(source=>source.source).filter(Boolean))];
+  const mapsUrl=safeResearchURL(result.maps_url);
+  return `<article class="panel research-result"><div class="result-heading"><span class="avatar">${esc(String(result.name||'?').slice(0,2).toUpperCase())}</span><div><h3>${esc(result.name||'Negócio sem nome')}</h3><p>${esc(job.city)} · ${esc(job.segment)}${result.neighborhood?` · ${esc(result.neighborhood)}`:''}</p></div></div>
+    <p class="assessment">${icon('previews')}<span class="tag research">${esc(verdict.label)}</span>${result.stage?` <span class="tag">${esc(stageLabel(result.stage))}</span>`:''}${priority?` <span class="tag">Prioridade ${priority}</span>`:''}</p>
+    ${identity.status?`<p class="field-help"><strong>Identidade:</strong> ${esc(stageLabel(identity.status))}</p>`:''}
+    ${verdict.reason?`<p class="field-help">${esc(verdict.reason)}</p>`:''}${quality.reason?`<p class="field-help">${esc(quality.reason)}</p>`:''}
+    <p class="field-help"><strong>Próxima ação:</strong> ${esc(candidateNextAction(result,verdict))}</p>
+    ${identityConfidence||siteConfidence?`<p class="field-help">Confiança ${identityConfidence?`da identidade: ${identityConfidence}`:''}${identityConfidence&&siteConfidence?' · ':''}${siteConfidence?`da verificação de site: ${siteConfidence}`:''}</p>`:''}
+    <div class="result-source-tags">${sourceTags.map(source=>`<span class="tag">${esc(sourceLabels[source]||source)}</span>`).join('')}${mapsUrl?`<a href="${esc(mapsUrl)}" target="_blank" rel="noopener noreferrer">Ver no Google Maps ↗</a>`:''}</div>
+    <p class="field-help">${facts.length} sugestões de informações. Confira a identidade e a unidade antes de usar.</p>${renderCandidateEvidence(result)}${extendedFindings(result)}
+    ${sources.length?`<details class="result-sources"><summary>Fontes encontradas (${sources.length})</summary>${sources.map(renderSource).join('')}</details>`:''}
+    <div class="result-actions">${result.lead_id?`<button class="button" data-action="detail" data-id="${esc(result.lead_id)}">Conferir no painel ${icon('arrow')}</button>`:eligible?`<button class="button" data-action="search-import" data-id="${esc(job.id)}" data-index="${index}" ${running?'disabled':''}>Adicionar oportunidade</button>`:`<span class="field-help">Não elegível para importação automática.</span>`}<span class="tag research">${esc(verdict.label)}</span></div></article>`;
+}
+
 function renderSearchJob(job) {
-  const running = ['queued','running'].includes(job.status);
-  const eligible=job.results.map((result,index)=>({result,index})).filter(({result})=>result.site_filter?.eligible);
-  const excluded=job.results.filter(result=>!result.site_filter?.eligible);
-  return `<section class="panel search-progress" data-job-id="${job.id}"><div class="panel-title"><div><h2>${esc(job.phase)}</h2><p>${esc(job.segment)} · ${esc(job.city)} · ${job.queries} consultas · ${job.pages_read||0} páginas lidas · ${job.retries||0} novas tentativas</p></div><div class="button-row"><span class="tag ${job.status==='completed'?'ready':''}">${jobLabels[job.status]||esc(job.status)}</span>${running?`<button class="text-button" data-action="search-cancel" data-id="${job.id}">Cancelar busca</button>`:['failed','cancelled','interrupted'].includes(job.status)?`<button class="text-button" data-action="search-resume" data-id="${job.id}">Retomar pesquisa</button>`:''}</div></div><div class="progress-track" role="progressbar" aria-label="Progresso da pesquisa" aria-valuenow="${job.progress}" aria-valuemin="0" aria-valuemax="100"><span style="width:${job.progress}%"></span></div><div class="search-counts"><span><b>${eligible.length}</b> sem site identificado</span><span><b>${job.results.length}</b> negócios pesquisados</span><span><b>${job.added}</b> novos cadastros</span><span><b>${job.updated}</b> cadastros atualizados</span><span>${running?'Consultando fontes públicas…':'Sugestões prontas para conferência'}</span></div>${job.warnings.length?`<details class="search-warnings"><summary>${job.warnings.length} observações da pesquisa</summary><p class="field-help">Internet, Instagram, Facebook e referências do Maps usam a mesma busca pública. Uma falha nessa busca pode afetar várias fontes. Resultados parciais são preservados; consultas indisponíveis não comprovam ausência de site.</p><ul>${job.warnings.map(w=>`<li>${esc(w.replace(/DDGSException/g,'provedor de busca indisponível'))}</li>`).join('')}</ul></details>`:''}</section>
-  <div class="research-results">${eligible.map(({result,index})=>`<article class="panel research-result"><div class="result-heading"><span class="avatar">${esc(result.name.slice(0,2).toUpperCase())}</span><div><h3>${esc(result.name)}</h3><p>${esc(job.city)} · ${esc(job.segment)}</p></div></div><p class="assessment">${icon('previews')}${esc(result.assessment_label)}</p><div class="result-source-tags">${[...new Set(result.sources.map(s=>s.source))].map(s=>`<span class="tag">${sourceLabels[s]}</span>`).join('')}<a href="${esc(result.maps_url)}" target="_blank" rel="noopener noreferrer">Ver no Google Maps ↗</a></div><p class="field-help">${result.facts.length} sugestões de informações. Confira a identidade e a unidade do negócio.</p>${extendedFindings(result)}<details class="result-sources"><summary>Ver fontes encontradas (${result.sources.length})</summary>${result.sources.map(s=>`<a class="research-source" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer"><span>${sourceLabels[s.source]}</span><strong>${esc(s.title)}</strong><small>${esc(s.snippet || s.url)}</small></a>`).join('')}</details><div class="result-actions">${result.lead_id?`<button class="button" data-action="detail" data-id="${result.lead_id}">Conferir no painel ${icon('arrow')}</button>`:`<button class="button" data-action="search-import" data-id="${job.id}" data-index="${index}" ${running?'disabled':''}>Adicionar oportunidade</button>`}<span class="tag research">Dados a conferir</span></div></article>`).join('')}</div>${!running&&!eligible.length?'<div class="panel empty"><h2>Nenhum comércio sem site identificado neste lote.</h2><p>Possíveis sites e verificações incompletas não entram na lista. Tente outra região ou pesquise novamente.</p></div>':''}${excluded.length?`<details class="panel search-warnings"><summary>Fora do filtro (${excluded.length})</summary><ul>${excluded.map(result=>`<li><strong>${esc(result.name)}</strong> · ${esc(result.site_filter?.reason||'Verificação incompleta; pesquisar novamente.')}${extendedFindings(result)}</li>`).join('')}</ul></details>`:''}`;
+  const running=['queued','running'].includes(job.status), results=Array.isArray(job.results)?job.results:[], warnings=Array.isArray(job.warnings)?job.warnings:[];
+  if(searchStatusJobId!==job.id){searchStatusJobId=job.id;searchStatusFilter='all';}
+  const counts=Object.fromEntries(Object.keys(siteVerdictLabels).map(status=>[status,results.filter(result=>siteVerdict(result).status===status).length]));
+  const visible=results.map((result,index)=>({result,index})).filter(({result})=>searchStatusFilter==='all'||siteVerdict(result).status===searchStatusFilter);
+  const filters=[['all','Todos',results.length],...Object.entries(siteVerdictLabels).map(([status,label])=>[status,label,counts[status]])];
+  return `<section class="panel search-progress" data-job-id="${esc(job.id)}"><div class="panel-title"><div><h2>${esc(job.phase||'Pesquisa')}</h2><p>${esc(job.segment||'')} · ${esc(job.city||'')} · ${job.queries||0} consultas · ${job.pages_read||0} páginas lidas · ${job.retries||0} novas tentativas</p></div><div class="button-row"><span class="tag ${job.status==='completed'?'ready':''}">${jobLabels[job.status]||esc(job.status)}</span>${running?`<button class="text-button" data-action="search-cancel" data-id="${esc(job.id)}">Cancelar busca</button>`:['failed','cancelled','interrupted'].includes(job.status)?`<button class="text-button" data-action="search-resume" data-id="${esc(job.id)}">Retomar pesquisa</button>`:''}</div></div><div class="progress-track" role="progressbar" aria-label="Progresso da pesquisa" aria-valuenow="${Number(job.progress)||0}" aria-valuemin="0" aria-valuemax="100"><span style="width:${Number(job.progress)||0}%"></span></div><div class="search-counts"><span><b>${counts.no_site_found}</b> nenhum site identificado</span><span><b>${counts.with_site}</b> site identificado</span><span><b>${counts.possible_site}</b> site possível</span><span><b>${counts.unresolved}</b> inconclusivos</span><span><b>${results.length}</b> pesquisados</span><span><b>${job.added||0}</b> novos cadastros</span><span><b>${job.updated||0}</b> atualizados</span><span>${running?'Consultando fontes públicas…':'Sugestões prontas para conferência'}</span></div>${results.length?`<div class="filter-tabs" role="group" aria-label="Filtrar resultados por situação de site">${filters.map(([status,label,count])=>`<button type="button" data-action="search-filter-status" data-status="${status}" aria-pressed="${searchStatusFilter===status}">${esc(label)} (${count})</button>`).join('')}</div>`:''}${renderResearchMetrics(job.metrics)}${warnings.length?`<details class="search-warnings"><summary>${warnings.length} observações da pesquisa</summary><p class="field-help">Uma falha de fonte não comprova ausência de site. Resultados parciais são preservados para revisão ou retomada.</p><ul>${warnings.map(w=>`<li>${esc(String(w).replace(/DDGSException/g,'provedor de busca indisponível'))}</li>`).join('')}</ul></details>`:''}</section>
+  ${visible.length?`<div class="research-results">${visible.map(({result,index})=>renderCandidateResult(result,index,job,running)).join('')}</div>`:results.length?'<div class="panel empty"><p>Nenhum resultado nessa situação.</p></div>':!running?'<div class="panel empty"><h2>Nenhum negócio encontrado neste lote.</h2><p>Uma pesquisa sem resultados não comprova que não existam negócios ou sites.</p></div>':''}`;
 }
 
 function researchFindings(lead) {
@@ -77,6 +154,12 @@ async function selectSearchJob(id, updateHistory=true) {
 async function handleSearchAction(button) {
   const action=button.dataset.action;
   if(action==='search-new'){location.hash='discover';return;}
+  if(action==='search-filter-status'){
+    const allowed=['all',...Object.keys(siteVerdictLabels)];
+    searchStatusFilter=allowed.includes(button.dataset.status)?button.dataset.status:'all';
+    const area=$('#search-job-area');if(area&&searchJob)area.innerHTML=renderSearchJob(searchJob);
+    return;
+  }
   button.disabled=true;
   try{
     if(action==='search-disconnect-maps'){await api('/api/discovery/maps-key',{key:''});await refresh();notify('Chave do Maps removida desta sessão.');}
@@ -108,7 +191,7 @@ document.addEventListener('submit',async event=>{
   event.preventDefault();const button=$('[type=submit]',form),err=$('.form-error',form);button.disabled=true;err.textContent='';
   try{
     const fd=new FormData(form);
-    searchJob=await api('/api/discovery/start',{...Object.fromEntries(fd),sources:fd.getAll('sources'),auto_import:fd.has('auto_import'),limit:Number(fd.get('limit'))});
+    searchJob=await api('/api/discovery/start',{...Object.fromEntries(fd),sources:fd.getAll('sources'),auto_import:fd.has('auto_import'),force_refresh:fd.has('force_refresh'),limit:Number(fd.get('limit'))});
     await refresh();startSearchPolling();notify('Pesquisa adicionada à fila. Acompanhe os resultados abaixo.');
   }catch(error){err.textContent=error.message;}finally{button.disabled=false;}
 });

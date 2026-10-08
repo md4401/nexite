@@ -10,6 +10,8 @@ import socket
 import threading
 import time
 import unicodedata
+import research_quality
+import research_efficiency
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from html import unescape
@@ -114,7 +116,7 @@ def clean_url(url):
     # Read public pages only; some storefronts mutate carts through GET links.
     if re.search(r'(?:^|&)(?:add[-_]to[-_]cart|remove_item|delete|logout)=',unquote(parsed.query),re.I):
         return ''
-    return urlunparse((parsed.scheme, parsed.netloc, parsed.path or '/', '', parsed.query, ''))[:2000]
+    return research_efficiency.canonical_url(urlunparse((parsed.scheme, parsed.netloc, parsed.path or '/', '', parsed.query, '')))[:2000]
 
 
 def safe_url(url):
@@ -569,6 +571,8 @@ def enrich_public(candidate, city, page_limit, stop, checkpoint=None):
         try:
             if not robots_allows(url,robots_cache):
                 candidate['page_notes'].append({'url':url,'reason':'Leitura indisponível ou não permitida; referências indexadas preservadas.'})
+                for reference in candidate['sources']:
+                    if reference['url'] == url: reference['read_status'] = 'unavailable'
             else:
                 text,final=fetch_public(url)
                 final=public_link(final)
@@ -576,14 +580,50 @@ def enrich_public(candidate, city, page_limit, stop, checkpoint=None):
                     facts,links,details,reason=extract_public_page(text,final,candidate['name'],city,trusted and urlparse(final).netloc==urlparse(url).netloc)
                     if reason:
                         candidate['page_notes'].append({'url':final,'reason':reason})
+                        for reference in candidate['sources']:
+                            if reference['url'] == url: reference['read_status'] = 'unavailable'
                         for link in links:
                             if link not in visited:queue.insert(0,(link,False))
                     else:
                         candidate['pages_read']+=1
+                        if candidate.get('workflow_version') == 2:
+                            before = {'name': candidate['name'], 'city': city, 'facts': candidate.get('facts', [])}
+                            parser = PageParser(); parser.feed(text)
+                            page_text = ' '.join(parser.text)[:18000]
+                            structured = next((n for payload in parser.jsonld for n in schema_nodes(payload)
+                                               if identity_matches(candidate['name'], n.get('name', ''))
+                                               and isinstance(n.get('address'), dict)
+                                               and normalize(city) in normalize(n['address'].get('addressLocality', ''))), {})
+                            page_identity_facts = {
+                                'name': structured.get('name') or (candidate['name'] if identity_matches(candidate['name'], page_text + ' ' + parser.meta.get('og:title', '')) else ''),
+                                'city': structured.get('address', {}).get('addressLocality') or (city if normalize(city) in normalize(page_text + ' ' + parser.meta.get('description', '')) else ''),
+                                'address': next((f['value'] for f in facts if f['field'] == 'address'), ''),
+                            }
+                            page_identity = {'name': candidate['name'], 'city': city, 'facts': facts,
+                                             'sources': [{'url': final, 'source': source_type(final), 'title': parser.meta.get('og:title', ''),
+                                                          'page_identity_facts': page_identity_facts, 'access': 'read'}]}
+                            if research_quality.identity_match(before, page_identity, city) == 'different':
+                                candidate['page_notes'].append({'url': final, 'reason': 'Endereço ou unidade divergente; dados desta página descartados.'})
+                                visited.add(url)
+                                candidate['_visited_pages'] = list(visited)
+                                candidate['_page_queue'] = queue
+                                if checkpoint: checkpoint()
+                                continue
                         candidate['facts'].extend(facts);candidate['details'].extend(details)
                         linked_sites={d['value'] for d in details if d['kind']=='website'}
                         if not any(s['url']==final for s in candidate['sources']):
                             candidate['sources'].append({'url':final,'source':source_type(final),'title':'Página consultada: '+candidate['name'],'snippet':'Leitura pública; dados a conferir.','at':timestamp()})
+                        if candidate.get('workflow_version') == 2:
+                            for reference in candidate['sources']:
+                                if clean_url(reference['url']) in (clean_url(url), clean_url(final)):
+                                    reference['access'] = 'read'
+                                    reference['read_status'] = 'read'
+                                    reference['page_identity_facts'] = page_identity_facts
+                            first_party = research_quality.source_kind(final) == 'web' and own_domain_candidate(candidate['name'], final)
+                            if first_party:
+                                supported = research_quality.identity_assessment(page_identity, city)['status'] == 'supported'
+                                candidate.setdefault('website_evidence', []).append({'url': final, 'source': final,
+                                    'kind': 'identity_match' if supported else 'domain_match', 'confirmed': supported, 'at': timestamp()})
                         for link in links:
                             host=domain(link)
                             if not on_domain(domain(final),DIRECTORIES) and source_type(link) in ('instagram','facebook') and profile_result({'url':link,'source':source_type(link)}):
@@ -594,6 +634,11 @@ def enrich_public(candidate, city, page_limit, stop, checkpoint=None):
                             informative=re.search(r'contato|contact|servi|agend|horario|preco|sobre|about|menu',normalize(urlparse(link).path))
                             # Follow an external site only from a named profile/hub, never arbitrary tracking/redirect URLs.
                             own_site=not on_domain(host,SOCIAL+DIRECTORIES) and (own_domain_candidate(candidate['name'],link) or link in linked_sites)
+                            if candidate.get('workflow_version') == 2:
+                                own_site = research_quality.source_kind(link) == 'web' and own_site
+                                if own_site:
+                                    candidate.setdefault('website_evidence', []).append({'url': link, 'source': final,
+                                        'kind': 'official_link' if link in linked_sites else 'domain_match', 'confirmed': False, 'at': timestamp()})
                             if own_site and link not in candidate['website_candidates']:
                                 candidate['website_candidates'].append(link)
                             business_route=not on_domain(host,DIRECTORIES+SOCIAL) or urlparse(link).path.startswith(urlparse(final).path.rstrip('/')+'/')
@@ -603,12 +648,16 @@ def enrich_public(candidate, city, page_limit, stop, checkpoint=None):
             candidate['_visited_pages']=list(visited)
             candidate['_page_queue']=queue
             if checkpoint:checkpoint()
+            if candidate.get('workflow_version') == 2 and any(e.get('confirmed') for e in candidate.get('website_evidence', [])):
+                break
         except CloudDeadlineExceeded:
             candidate['_page_queue']=[(url,trusted)]+queue
             candidate['_page_queue_initialized']=True
             if checkpoint:checkpoint()
             raise
         except Exception as exc:
+            for reference in candidate['sources']:
+                if reference['url'] == url: reference['read_status'] = 'unavailable'
             candidate['page_notes'].append({'url':url,'reason':'Não foi possível ler esta página ('+type(exc).__name__+').'})
             visited.add(url)
             candidate['_visited_pages']=list(visited)
@@ -643,6 +692,13 @@ def service_status():
 
 
 def website_filter(candidate, known_site=False):
+    if candidate.get('workflow_version') == 2:
+        verdict = candidate.get('site_verdict') or research_quality.site_assessment(candidate, candidate.get('city', ''))
+        if known_site:
+            verdict = {'status': 'with_site', 'reason': 'Site próprio registrado pelo operador.'}
+        if not known_site and (candidate.get('_ambiguous_match') or candidate.get('identity', {}).get('status') != 'supported'):
+            return {'eligible': False, 'status': 'unresolved', 'reason': 'Identidade ou unidade ainda precisa de conferência.'}
+        return {'eligible': verdict['status'] == 'no_site_found', 'status': verdict['status'], 'reason': verdict['reason']}
     if known_site or candidate.get('website_candidates') or candidate.get('website_assessment')=='possible_site':
         return {'eligible':False,'status':'with_site','reason':'Site próprio encontrado ou possível site identificado.'}
     if not candidate.get('website_check_complete') or candidate.get('website_assessment') not in ('social_only','not_found'):
@@ -668,10 +724,12 @@ class DiscoveryService:
     def save(self, db, job):
         db.execute('INSERT OR REPLACE INTO discovery_jobs VALUES (?,?)', (job['id'],json.dumps(job,ensure_ascii=False)))
 
-    def jobs(self):
+    def jobs(self, full=False):
         with self.connect() as db:
-            jobs=[json.loads(r['data']) for r in db.execute('SELECT data FROM discovery_jobs ORDER BY rowid DESC LIMIT 12')]
-            for job in jobs:self.filter_results(db,job)
+            sql = 'SELECT data FROM discovery_jobs ORDER BY rowid DESC' + ('' if full else ' LIMIT 12')
+            jobs=[json.loads(r['data']) for r in db.execute(sql)]
+            if not full:
+                for job in jobs:self.filter_results(db,job)
             return jobs
 
     def read(self, job_id):
@@ -686,7 +744,28 @@ class DiscoveryService:
     def matching_lead(self, db, job, candidate):
         if job.get('lead_id'):
             row=db.execute('SELECT data FROM leads WHERE id=?',(job['lead_id'],)).fetchone()
-            return json.loads(row['data']) if row else None
+            lead = json.loads(row['data']) if row else None
+            if lead and candidate.get('workflow_version') == 2 and research_quality.identity_match(candidate, lead, job.get('city', '')) != 'same':
+                candidate['_ambiguous_match'] = True
+                return None
+            return lead
+        if candidate.get('workflow_version') == 2:
+            candidate.pop('_ambiguous_match', None)
+            same, ambiguous = [], []
+            for row in db.execute('SELECT data FROM leads'):
+                lead = json.loads(row['data'])
+                if lead.get('demo'):
+                    continue
+                relation = research_quality.identity_match(candidate, lead, job.get('city', ''))
+                if relation == 'same':
+                    same.append(lead)
+                elif relation == 'ambiguous' and normalize(lead.get('name', '')) == normalize(candidate.get('name', '')) and normalize(lead.get('city', '')) == normalize(job.get('city', '')):
+                    ambiguous.append(lead)
+            if len(same) == 1:
+                return same[0]
+            if len(same) > 1 or ambiguous:
+                candidate['_ambiguous_match'] = True
+            return None
         # ponytail: local database scan; add indexed identity columns if the lead list becomes large.
         for row in db.execute('SELECT data FROM leads'):
             lead=json.loads(row['data'])
@@ -706,10 +785,10 @@ class DiscoveryService:
         city, segment = str(data.get('city','')).strip()[:100], str(data.get('segment','')).strip()[:100]
         if not city or not segment:
             raise ValueError('Informe cidade e segmento.')
-        limit = int(data.get('limit',6))
+        limit = int(data.get('limit',5))
         if not 1 <= limit <= MAX_LEADS:
             raise ValueError(f'Pesquise entre 1 e {MAX_LEADS} negócios por lote.')
-        page_limit, search_pages, max_queries = (int(data.get(k,v)) for k,v in [('page_limit',12),('search_pages',2),('max_queries',500)])
+        page_limit, search_pages, max_queries = (int(data.get(k,v)) for k,v in [('page_limit',6),('search_pages',1),('max_queries',60)])
         if not 1 <= page_limit <= 16 or not 1 <= search_pages <= 3 or not 10 <= max_queries <= 500:
             raise ValueError('Use 1–16 páginas por negócio, 1–3 páginas de busca e 10–500 consultas por lote.')
         neighborhoods = list(dict.fromkeys(n.strip()[:100] for n in re.split(r'[,\n]',str(data.get('neighborhoods',''))) if n.strip()))
@@ -727,7 +806,9 @@ class DiscoveryService:
                    'lead_id':str(data.get('lead_id','')),'created_at':timestamp(),'ended_at':None,
                    'results':[],'warnings':[],'queries':0,'added':0,'updated':0,'source_counts':{s:0 for s in SOURCE_NAMES}}
             job.update(page_limit=page_limit, search_pages=search_pages, max_queries=max_queries,
-                       neighborhoods=neighborhoods, retries=0, pages_read=0,queued_at=job['created_at'])
+                       neighborhoods=neighborhoods, retries=0, pages_read=0,queued_at=job['created_at'],
+                       workflow_version=2, force_refresh=bool(data.get('force_refresh', False)),
+                       metrics={'queries_avoided': 0, 'reused_candidates': 0, 'stages': {}})
             with self.connect() as db:
                 if job['lead_id']:
                     row=db.execute('SELECT data FROM leads WHERE id=?',(job['lead_id'],)).fetchone()
@@ -870,6 +951,16 @@ class DiscoveryService:
             return True
 
     def query(self, query, source, job, page=1):
+        modern = job.get('workflow_version') == 2
+        key = research_efficiency.query_key(query, source, page)
+        if modern:
+            cached = research_efficiency.cached_query(job, key)
+            if cached is not None:
+                metrics = job.setdefault('metrics', {})
+                metrics['queries_avoided'] = metrics.get('queries_avoided', 0) + 1
+                return cached, None
+            if source in job.get('blocked_sources', {}):
+                return [], job['blocked_sources'][source]
         for attempt in range(2):
             with RUN_LOCK:
                 stop=RUNNING.get(job['id']) or threading.Event()
@@ -878,10 +969,22 @@ class DiscoveryService:
                     return [],'Orçamento de consultas atingido; resultados parciais preservados.'
                 job['queries']+=1
                 if attempt:job['retries']=job.get('retries',0)+1
-            if stop.wait(RETRY_DELAY if attempt else QUERY_INTERVAL):return [],None
+            delay = RETRY_DELAY * (2 ** (attempt - 1)) if attempt else QUERY_INTERVAL
+            if modern and QUERY_INTERVAL > 0:
+                delay = max(delay, research_efficiency.reserve_query_slot(self.connect, interval=QUERY_INTERVAL))
+            try:
+                if stop.wait(delay):
+                    job['queries'] -= 1
+                    return [],None
+            except CloudDeadlineExceeded:
+                job['queries'] -= 1
+                raise
+            started = time.monotonic()
             try:
                 results=search(query,min(30,max(8,job['limit'])),page)
                 if source != 'web':results=[r for r in results if r['source']==source]
+                if modern:
+                    research_efficiency.remember_query(job, key, results)
                 if isinstance(stop, CloudStop):
                     self.progress(job, stop)
                 return results, None
@@ -889,11 +992,135 @@ class DiscoveryService:
                 if isinstance(exc, CloudDeadlineExceeded):
                     raise
                 failure=search_failure(exc)
+                if modern and failure == 'acesso bloqueado pelo provedor':
+                    message = SOURCE_NAMES[source] + ': acesso bloqueado; novas tentativas desta fonte foram suspensas neste lote.'
+                    job.setdefault('blocked_sources', {})[source] = message
+                    return [], message
+            finally:
+                if modern:
+                    stage = job.setdefault('metrics', {}).setdefault('stages', {}).setdefault(job.get('stage', 'discovery'), {'queries': 0, 'seconds': 0})
+                    stage['queries'] += 1
+                    stage['seconds'] = round(stage['seconds'] + time.monotonic() - started, 3)
         label=SOURCE_NAMES[source]+(' (busca pública)' if source!='web' else '')
         return [], f'{label}: {failure} após duas tentativas. Resultado parcial; a ausência de site não foi confirmada por esta consulta.'
 
+    def _v2_query(self, candidate, job, stop, purpose, query, source='web', page=1):
+        if any(c.get('purpose') == purpose and c.get('query') == query and c.get('page', 1) == page for c in candidate['site_checks']):
+            return
+        if not self.progress(job, stop, active_candidate=candidate, stage=purpose):
+            return
+        rows, warning = self.query(query, source, job, page)
+        if stop.is_set():
+            return
+        candidate['site_checks'].append({'purpose': purpose, 'query': query, 'page': page,
+            'status': 'unavailable' if warning else 'completed', 'results': len(rows), 'warning': warning or '', 'at': timestamp()})
+        if warning and warning not in job['warnings']:
+            job['warnings'].append(warning)
+        job['source_counts'][source] += len(rows)
+        current = {clean_url(s['url']) for s in candidate['sources']}
+        for row in rows:
+            if profile_result(row) and result_matches(candidate['name'], row, job['city']) and clean_url(row['url']) not in current:
+                candidate['sources'].append({**row, 'access': 'indexed'})
+                current.add(clean_url(row['url']))
+        candidate['facts'] = self._v2_facts(candidate, job['city'])
+        self.progress(job, stop, active_candidate=candidate)
+
+    @staticmethod
+    def _v2_facts(candidate, city):
+        facts = suggested_facts(candidate['name'], candidate['sources'], city)
+        facts += [f for f in candidate.get('facts', []) if f.get('confidence') != 'trecho indexado']
+        return list({(f['field'], fact_key(f['field'], f['value']), f['source']): f for f in facts}.values())
+
+    def _v2_candidate(self, candidate, job, stop):
+        candidate.update(workflow_version=2, city=job['city'], force_refresh=job.get('force_refresh', False))
+        candidate.setdefault('facts', suggested_facts(candidate['name'], candidate['sources'], job['city']))
+        candidate.setdefault('website_candidates', [])
+        candidate.setdefault('website_evidence', [])
+        candidate.setdefault('details', [])
+        candidate.setdefault('site_checks', [])
+        scope = f'"{candidate["name"]}" "{job["city"]}"'
+        if not candidate.get('stage'):
+            candidate['stage'] = 'identity'
+            with self.connect() as db:
+                lead = self.matching_lead(db, job, candidate)
+            if lead:
+                reused = research_efficiency.reusable_candidate(lead, candidate, job['city'], research_quality.identity_match)
+                if reused:
+                    preserved = {k: candidate[k] for k in ('_seed_key', 'place_id') if k in candidate}
+                    candidate.clear()
+                    candidate.update(reused['data'], **preserved, workflow_version=2, city=job['city'], stage='done', reused=True,
+                                     researched_at=reused['at'], site_expires_at=reused['expires_at'])
+                    job['metrics']['reused_candidates'] += 1
+                    job['metrics']['queries_avoided'] += len(candidate.get('site_checks', []))
+        if candidate['stage'] == 'identity':
+            candidate['identity'] = research_quality.identity_assessment(candidate, job['city'])
+            if candidate['identity']['status'] != 'supported':
+                self._v2_query(candidate, job, stop, 'identity', scope + ' endereço telefone contato')
+            candidate['stage'] = 'site'
+            if not self.progress(job, stop, active_candidate=candidate): return False
+        if candidate['stage'] == 'site':
+            for query in (scope + ' site oficial', scope):
+                for page in range(1, job.get('search_pages', 1) + 1):
+                    self._v2_query(candidate, job, stop, 'site', query, page=page)
+                    if stop.is_set(): return False
+            for reference in candidate['sources']:
+                url = clean_url(reference['url'])
+                if research_quality.source_kind(url, reference.get('title', '')) == 'web' and own_domain_candidate(candidate['name'], url):
+                    if url not in candidate['website_candidates']: candidate['website_candidates'].append(url)
+                    evidence = {'url': url, 'source': reference['url'], 'kind': 'domain_match', 'confirmed': False, 'at': reference.get('at', timestamp())}
+                    if not any(e['url'] == url for e in candidate['website_evidence']): candidate['website_evidence'].append(evidence)
+            checks = [c for c in candidate['site_checks'] if c['purpose'] == 'site']
+            candidate['website_check_complete'] = len(checks) == 2 * job.get('search_pages', 1) and all(c['status'] == 'completed' for c in checks)
+            candidate['stage'] = 'read'
+            if not self.progress(job, stop, active_candidate=candidate): return False
+        if candidate['stage'] == 'read':
+            enrich_public(candidate, job['city'], job.get('page_limit', 6), stop,
+                          checkpoint=lambda: self.progress(job, stop, active_candidate=candidate))
+            if stop.is_set(): return False
+            candidate['identity'] = research_quality.identity_assessment(candidate, job['city'])
+            candidate['site_verdict'] = research_quality.site_assessment(candidate, job['city'])
+            candidate['stage'] = 'enrich'
+            if not self.progress(job, stop, active_candidate=candidate): return False
+        if candidate['stage'] == 'enrich':
+            if candidate['site_verdict']['status'] == 'no_site_found' and candidate['identity']['status'] == 'supported':
+                fields = {f['field'] for f in candidate['facts']}
+                targets = [('phone', 'contacts', ' telefone contato'), ('services', 'services', ' serviços'), ('hours', 'hours', ' horários')]
+                for field, purpose, suffix in targets:
+                    if field not in fields:
+                        self._v2_query(candidate, job, stop, purpose, scope + suffix)
+                        if stop.is_set(): return False
+                        fields = {f['field'] for f in candidate['facts']}
+            candidate['stage'] = 'done'
+            if not self.progress(job, stop, active_candidate=candidate): return False
+        candidate['identity'] = research_quality.identity_assessment(candidate, job['city'])
+        candidate['site_verdict'] = research_quality.site_assessment(candidate, job['city'])
+        candidate['quality'] = research_quality.confidence_priority(candidate, job['city'])
+        candidate['evidence'] = compare_evidence(candidate['facts'])
+        candidate['coverage'] = research_coverage(candidate)
+        candidate['website_assessment'] = {'with_site': 'possible_site', 'possible_site': 'possible_site', 'unresolved': 'unknown'}.get(candidate['site_verdict']['status'], 'social_only' if any(s['source'] in ('instagram', 'facebook') for s in candidate['sources']) else 'not_found')
+        candidate['assessment_label'] = candidate['site_verdict']['reason']
+        candidate['identity_status'] = candidate['identity']['reason']
+        candidate['score'] = {'high': 80, 'medium': 50, 'low': 20}[candidate['quality']['priority']]
+        candidate['score_reason'] = candidate['quality']['reason']
+        maps_query = {'api': 1, 'query': candidate['name'] + ' ' + job['city']}
+        if candidate.get('place_id'): maps_query['query_place_id'] = candidate['place_id']
+        candidate['maps_url'] = 'https://www.google.com/maps/search/?' + urlencode(maps_query)
+        for source in candidate['sources']:
+            source.setdefault('access', 'indexed')
+            if source['source'] == 'maps': source.update(title='Referência no Google Maps', snippet='')
+        with self.connect() as db:
+            lead = self.matching_lead(db, job, candidate)
+            candidate['site_filter'] = website_filter(candidate, bool(lead and lead['website_state'] == 'exists'))
+        if job['auto_import'] and candidate['site_filter']['eligible']:
+            self.import_candidate(job, candidate, stop, checkpoint=True)
+        for key in ('_page_queue_initialized', '_page_queue', '_visited_pages'):
+            candidate.pop(key, None)
+        return not stop.is_set()
+
     def run(self, job, stop):
         try:
+            modern = job.get('workflow_version') == 2
+            if modern: job.setdefault('metrics', {'queries_avoided': 0, 'reused_candidates': 0, 'stages': {}})
             job['sources']=list(dict.fromkeys(job['sources']+['web']))
             if not self.progress(job,stop,status='running',phase='Buscando negócios nas fontes selecionadas',progress=5):
                 return
@@ -902,17 +1129,21 @@ class DiscoveryService:
             queries = {'web':base,'instagram':f'{base} site:instagram.com','facebook':f'{base} site:facebook.com','maps':f'{base} site:google.com/maps'}
             initial=list(job.get('seed_results', [])) if isinstance(stop, CloudStop) else []
             places=[]
-            if not job.get('candidates') and 'maps' in job['sources'] and os.environ.get('GOOGLE_MAPS_API_KEY'):
+            if not job.get('candidates') and not job.get('maps_checked') and 'maps' in job['sources'] and os.environ.get('GOOGLE_MAPS_API_KEY'):
                 try:
+                    job['queries']+=1
                     places=maps_places(base,job['limit'])
                     LIVE_MAPS[job['id']]={'at':timestamp(),'places':places}
-                    job['queries']+=1
                     # These transient names seed independent searches; Places content is not stored.
                     initial.extend({'title':p.get('displayName',{}).get('text',''),
                                     'snippet':p.get('formattedAddress',''),
                                     'url':p.get('googleMapsUri',''),'source':'maps','at':timestamp()} for p in places)
                 except Exception as exc:
                     job['warnings'].append(str(exc)[:180])
+                finally:
+                    if modern:
+                        job['maps_checked'] = True
+                        self.progress(job, stop)
             if job.get('candidates'):
                 candidates=job['candidates']
             elif job['lead_id']:
@@ -922,7 +1153,7 @@ class DiscoveryService:
                     regions=job.get('neighborhoods',[]) or ['']
                     specs=[(source,region,suffix,page,queries[source]+(' '+region if region else '')+suffix)
                            for region in regions for source in job['sources'] for page in range(1,job.get('search_pages',1)+1)
-                           for suffix in (['',' contato',' agendamento site:booksy.com'] if source=='web' else [''])]
+                           for suffix in (['',' contato',' agendamento site:booksy.com'] if source=='web' and not modern else [''])]
                     checks=job.setdefault('seed_checks',[]) if isinstance(stop,CloudStop) else []
                     completed={(c.get('source'),c.get('region'),c.get('suffix'),c.get('page')) for c in checks}
                     futures=[(source,region,suffix,page,query,pool.submit(self.query,query,source,job,page))
@@ -957,29 +1188,51 @@ class DiscoveryService:
                         continue
                     name=candidate_name(result,job['city'])
                     if not name: continue
-                    key=normalize(name)
+                    key=(normalize(name), clean_url(result['url'])) if modern else normalize(name)
                     if key not in groups:
                         groups[key]={'name':name,'sources':[]}
                     groups[key]['sources'].append(result)
-                candidates=sorted(groups.values(),key=lambda c:(any(s['source'] in ('instagram','facebook') for s in c['sources']),len({s['source'] for s in c['sources']})),reverse=True)[:job['limit']]
+                grouped = []
+                for candidate in groups.values():
+                    candidate['city'] = job['city']
+                    candidate['facts'] = suggested_facts(candidate['name'], candidate['sources'], job['city'])
+                    same = next((g for g in grouped if research_quality.identity_match(candidate, g, job['city']) == 'same'), None) if modern else None
+                    if same:
+                        same['sources'].extend(candidate['sources'])
+                        same['facts'].extend(candidate['facts'])
+                    else: grouped.append(candidate)
+                candidates=sorted(grouped,key=lambda c:(any(s['source'] in ('instagram','facebook') for s in c['sources']),len({s['source'] for s in c['sources']})),reverse=True)[:job['limit']]
             # Persist seeds separately; completed candidates are never reprocessed during a resume.
-            job['candidates']=[{'name':c['name'],'sources':c['sources']} for c in candidates]
+            job['candidates']=[{'name':c['name'],'sources':c['sources'], '_seed_key': c.get('_seed_key') or (clean_url(c['sources'][0]['url']) if c['sources'] else c['name'])} for c in candidates]
             if not self.progress(job,stop):return
             if not candidates:
                 job['warnings'].append('Nenhum negócio com identidade e cidade compatíveis foi encontrado. Tente um bairro ou outra consulta.')
             for index,seed_candidate in enumerate(candidates):
-                if any(normalize(r['name'])==normalize(seed_candidate['name']) for r in job['results']):continue
-                active=job.get('active_candidate') if isinstance(stop,CloudStop) else None
-                if active and normalize(active.get('name',''))==normalize(seed_candidate['name']):
+                seed_key = seed_candidate.get('_seed_key') or (clean_url(seed_candidate['sources'][0]['url']) if seed_candidate['sources'] else seed_candidate['name'])
+                if any((r.get('_seed_key') == seed_key if modern else normalize(r['name'])==normalize(seed_candidate['name'])) for r in job['results']):continue
+                active=job.get('active_candidate') if modern or isinstance(stop,CloudStop) else None
+                if active and (active.get('_seed_key') == seed_key if modern else normalize(active.get('name',''))==normalize(seed_candidate['name'])):
                     candidate=active
                 else:
                     candidate=dict(seed_candidate)
                     candidate['site_checks']=[]
+                if modern: candidate['_seed_key'] = seed_key
                 if isinstance(stop,CloudStop):
                     job['active_candidate']=candidate
                     self.progress(job,stop)
                 if not self.progress(job,stop,phase=f"Pesquisando {candidate['name']}",progress=15+int(75*index/max(1,len(candidates)))):
                     return
+                if modern:
+                    seed_identity = {**candidate, 'city': job['city'], 'facts': suggested_facts(candidate['name'], candidate['sources'], job['city'])}
+                    matches = [p for p in places if research_quality.identity_match(seed_identity,
+                        {'name': p.get('displayName', {}).get('text', ''), 'city': job['city'], 'address': p.get('formattedAddress', '')}, job['city']) == 'same']
+                    if len(matches) == 1: candidate['place_id'] = matches[0].get('id', '')
+                    if not self._v2_candidate(candidate, job, stop): return
+                    job['results'].append(candidate)
+                    job['pages_read'] = sum(r.get('pages_read', 0) for r in job['results'])
+                    job.pop('active_candidate', None)
+                    if not self.progress(job, stop): return
+                    continue
                 name=candidate['name']
                 detail_queries={'instagram':f'"{name}" {job["city"]} site:instagram.com',
                                 'facebook':f'"{name}" {job["city"]} site:facebook.com',
@@ -1121,6 +1374,12 @@ class DiscoveryService:
                                'label':candidate['assessment_label'],'website_candidates':candidate['website_candidates'],
                                'maps_url':candidate['maps_url'],'place_id':candidate.get('place_id',''),
                                'score':candidate['score'],'identity_status':candidate.get('identity_status','Identidade e unidade a conferir.')}
+            if candidate.get('workflow_version') == 2:
+                snapshot = research_efficiency.candidate_snapshot(candidate)
+                lead['discovery'].update(workflow_version=2, identity=candidate['identity'],
+                    site_verdict=candidate['site_verdict'], quality=candidate['quality'],
+                    website_check_complete=candidate['website_check_complete'], research_snapshot=snapshot,
+                    current_job_id=job['id'], site_expires_at=snapshot['expires_at'], researched_at=snapshot['at'], status='completed')
             for key in ('details','evidence','page_notes','pages_read','coverage','site_checks'):
                 if key in candidate:lead['discovery'][key]=candidate[key]
             self.store_lead(db,lead)

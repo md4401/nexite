@@ -1,0 +1,21 @@
+# Pesquisa v2 — Nexite
+
+Implementada em 7 de outubro de 2026. A mudança usa o banco e o worker existentes, sem novo serviço ou dependência.
+
+- Identidade considera nome, cidade, endereço completo e Place ID compatível. Filiais com endereços distintos não são fundidas; dados ambíguos bloqueiam importação.
+- Quatro resultados: site confirmado, possível site, nenhum site identificado e inconclusivo. Diretórios, redes sociais, agendamento e hubs são separados de sites próprios.
+- Verificação de identidade/site antecede consultas comerciais. Site confirmado encerra leitura e enriquecimento. Dados ausentes recebem consultas específicas.
+- Resultados recentes podem ser reutilizados por 7 dias sem renovar sua data original. Consultas iguais são deduplicadas no lote. Erros não são armazenados como ausência de resultados.
+- Limite persistente coordena consultas entre workers. Bloqueio de acesso suspende tentativas daquela fonte no lote. Checkpoints preservam consultas e páginas pendentes.
+- Osasco alterna cinco bairros pelo histórico completo. Formulário começa com 5 candidatos, 6 páginas por negócio, 1 página de busca e 60 consultas por lote.
+- Painel apresenta filtros, motivo, próxima ação, confiança qualitativa, fonte/data/acesso e métricas sob demanda. Pesquisas antigas mantêm suas regras.
+- Fatos manuais, autorizações, aprovações, preços e credenciais permanecem preservados. As vendas continuam desativadas.
+
+## Verificação
+
+- 139 testes locais passaram, incluindo seis novos testes do fluxo completo e casos de identidade, cache, falhas e retomada.
+- Interface sintética verificada em 1440×1000 e 390×844, com quatro filtros e detalhes acessíveis, sem erros ou transbordamento.
+- Comparação sintética: 36 consultas no fluxo anterior contra 10 no novo, em quatro cenários fixos. Não representa economia ou precisão comprovadas em produção.
+- Backup privado da produção criado antes da publicação; nenhuma pesquisa antiga estava ativa.
+
+Os resultados do banco remoto e do lote real são registrados em `VALIDACAO.md`. Precisão real não recebe percentual antes de uma amostra conferida. O acesso direto à Places API depende da autorização da chave no Google Cloud; pesquisas públicas continuam disponíveis.

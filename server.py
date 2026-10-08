@@ -203,7 +203,7 @@ def start_background_operations():
             try:
                 with connect() as db:
                     cfg = COMMERCE.config(db) | settings(db)
-                scheduled = research_schedule.plan(cfg, DISCOVERY.jobs())
+                scheduled = research_schedule.plan(cfg, DISCOVERY.jobs(full=True))
                 if scheduled['due']:
                     with connect() as db:
                         cfg = COMMERCE.config(db)
@@ -311,7 +311,7 @@ class Handler(BaseHTTPRequestHandler):
                 cfg = settings(db)
                 storage = 'postgres' if isinstance(db, database.PostgresConnection) else 'sqlite'
             search_status = discovery.service_status()
-            jobs = [{k:v for k,v in job.items() if k not in ('results','candidates')} | {'result_count':len(job['results'])} for job in DISCOVERY.jobs()]
+            jobs = [{k:v for k,v in job.items() if k not in ('results','candidates','_query_cache','seed_results','active_candidate')} | {'result_count':len(job['results'])} for job in DISCOVERY.jobs()]
             commercial = COMMERCE.state()
             return self.reply(200, {'leads': leads, 'settings': cfg, 'events': events, 'search':search_status, 'search_jobs':jobs, 'commerce': commercial,
                 'integrations': {'discovery': search_status['available'], 'whatsapp': False, 'payment': False,

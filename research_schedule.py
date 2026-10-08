@@ -2,6 +2,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import unicodedata
+
+
+# Prefeitura de Osasco, bairros listados em https://osasco.sp.gov.br/conselhos-tutelares-e-cmdca/
+OSASCO_NEIGHBORHOODS = ('Centro', 'Presidente Altino', 'Bela Vista', 'Vila Yara', 'Quitaúna')
 
 
 def _date(value, label):
@@ -12,6 +17,33 @@ def _date(value, label):
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
+
+
+def _is_osasco(city):
+    normalized = ''.join(char for char in unicodedata.normalize('NFKD', str(city or '').casefold())
+                         if not unicodedata.combining(char)).strip()
+    return normalized == 'osasco' or normalized.startswith(('osasco ', 'osasco,', 'osasco/', 'osasco-', 'osasco–'))
+
+
+def _next_neighborhood(search_jobs):
+    last_seen = {}
+    for index, job in enumerate(search_jobs):
+        if not isinstance(job, dict) or not _is_osasco(job.get('city')):
+            continue
+        neighborhood = str(job.get('neighborhood') or '').strip().casefold()
+        neighborhood = next((name for name in OSASCO_NEIGHBORHOODS if name.casefold() == neighborhood), None)
+        if not neighborhood:
+            continue
+        try:
+            created = _date(job.get('created_at') or job.get('queued_at'), 'created_at')
+        except ValueError:
+            created = datetime.min.replace(tzinfo=timezone.utc)
+        rank = (created, -index)
+        if neighborhood not in last_seen or rank > last_seen[neighborhood]:
+            last_seen[neighborhood] = rank
+
+    return min(OSASCO_NEIGHBORHOODS,
+               key=lambda name: (name in last_seen, last_seen.get(name, (datetime.min.replace(tzinfo=timezone.utc), 0))))
 
 
 def plan(config, search_jobs, now=None):
@@ -58,6 +90,8 @@ def plan(config, search_jobs, now=None):
         'sources': ['maps', 'web', 'instagram', 'facebook'],
         'auto_import': True,
     }
+    if _is_osasco(city):
+        request['neighborhood'] = _next_neighborhood(search_jobs)
     return {
         'due': True,
         'reason': 'Pesquisa programada disponível.',

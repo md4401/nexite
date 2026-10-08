@@ -1,6 +1,6 @@
 # Pesquisa automática de negócios
 
-A tela **Buscar negócios** consulta a internet por cidade, segmento e bairro. Executa uma pesquisa em segundo plano, mostra progresso e registra o histórico em SQLite.
+A tela **Buscar negócios** consulta a internet por cidade, segmento e bairro. Executa uma pesquisa em segundo plano, mostra progresso e registra o histórico em SQLite local ou no Neon em produção.
 
 ## Disponível sem chave
 
@@ -11,10 +11,13 @@ A tela **Buscar negócios** consulta a internet por cidade, segmento e bairro. E
 - Extração de nome, endereço, telefone, serviços e horários de trechos indexados e páginas públicas. Leitura de páginas de contato, serviços e agendamento, respeitando robots.txt. Registra e-mails, links do WhatsApp/agendamento, preços publicados e referências de imagens quando presentes; não copia imagens para os sites.
 - Registro do link, trecho, fonte e data. Todos os achados entram **sem confirmação**. Informações já confirmadas, autorizações, aprovações e avaliações manuais não são sobrescritas pela pesquisa.
 - Comparação de valores entre domínios: concordâncias e possíveis divergências de telefone, endereço e horário ficam visíveis. Não confirma informações automaticamente.
-- Consultas separadas por negócio para site, contatos, serviços/preços e horários/agendamento. Busca complementar usando telefone e endereço encontrados, sempre mantendo nome e cidade para evitar misturar negócios.
+- Pesquisa em etapas: identidade da unidade, verificação de site, leitura pública e complemento dos dados ausentes. Contatos, serviços e horários só recebem consultas adicionais para candidatos com identidade suficiente e nenhum site identificado.
 - Relatório de cobertura: dez tipos de informação, dados não localizados, domínios consultados e histórico das consultas por negócio. Dados estruturados e links identificados como site oficial também ajudam a detectar sites com domínio diferente do nome.
 - Lotes de até 100 negócios, até 8 bairros adicionais, profundidade configurável, fila de até 10 pesquisas, segunda tentativa em consultas com falha e retomada com resultados salvos.
-- Deduplicação por nome normalizado/cidade e conferência da identidade pelo título principal. Nomes genéricos e publicações sociais são descartados como candidatos.
+- Conferência por nome, cidade e endereço completo ou Place ID compatível. Nome/cidade e telefone isolado não autorizam fusão de unidades; correspondências ambíguas ficam pendentes. Nomes genéricos e publicações sociais são descartados como candidatos.
+- Evidências web válidas podem ser reaproveitadas por até 7 dias, mantendo fonte e data originais. A opção de atualização completa ignora o reaproveitamento entre pesquisas. Consultas iguais dentro do lote são deduplicadas; erros não entram no cache.
+- Intervalo de consultas coordenado entre workers pelo banco existente, espera progressiva para falhas temporárias e suspensão da fonte no lote após bloqueio de acesso.
+- Pesquisa diária alterna Centro, Presidente Altino, Bela Vista, Vila Yara e Quitaúna em Osasco, usando o histórico completo. Outras cidades usam busca geral.
 
 Motores públicos podem retornar resultados incompletos, limitar requisições ou ficar indisponíveis. O histórico mostra falhas por fonte. Ausência de resultados não prova ausência de site. O operador precisa conferir a unidade correta e possíveis conflitos.
 
@@ -24,9 +27,9 @@ As observações distinguem limite de requisições, acesso bloqueado, timeout, 
 
 ## Filtro de comércios sem site
 
-A busca apresenta e importa somente negócios sem site próprio identificado, após duas consultas de verificação na web, cada uma em todas as páginas configuradas, concluídas sem erro (quatro consultas por padrão). A pesquisa na internet é obrigatória mesmo se outras fontes forem selecionadas. Links de redes sociais, WhatsApp e plataformas de agendamento não contam como site próprio. Qualquer possível site em outra página compatível com o nome/cidade exclui o negócio, mesmo quando o domínio não contém o nome. Cadastros já marcados manualmente com site existente também ficam fora da importação.
+A busca importa somente negócios com identidade compatível e nenhum site próprio identificado, após duas consultas de verificação na web, cada uma em todas as páginas configuradas, concluídas sem erro. O padrão é 5 candidatos, 6 páginas por negócio, 1 página por consulta e 60 consultas por lote. A pesquisa na internet é obrigatória mesmo se outras fontes forem selecionadas. Diretórios, redes sociais, WhatsApp, hubs e plataformas de agendamento são classificados separadamente. Domínio parecido ou link oficial ainda não conferido indica possível site; uma página lida com identidade suficiente permite confirmar o vínculo. Cadastros marcados manualmente com site existente ficam fora da importação.
 
-Negócios com possível site e verificações inconclusivas aparecem apenas no resumo “Fora do filtro”; a API bloqueia sua importação manual. Pesquisas antigas sem registro da checagem ficam inconclusivas até uma nova busca. Registros já existentes são preservados. Ausência de site encontrado é uma conclusão das consultas, não comprovação absoluta de que o site não existe.
+Os resultados têm quatro filtros: site confirmado, possível site, nenhum site identificado e inconclusivo. Cada cartão mostra motivo, confiança qualitativa, prioridade, próxima ação e detalhes de fonte/data/acesso. Possíveis sites e resultados inconclusivos não podem ser importados manualmente pela API. Pesquisas antigas preservam suas regras e são identificadas como históricas. Registros existentes são preservados. Ausência de site encontrado é uma conclusão das consultas, não comprovação absoluta de inexistência. Evidência vencida exige nova pesquisa antes da qualificação para prévia.
 
 ## Google Maps direto
 

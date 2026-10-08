@@ -235,10 +235,12 @@ class SearchTests(unittest.TestCase):
             self.assertFalse(discovery.robots_allows(home+'privado',cache))
             self.assertEqual(fetch.call_count,1)
 
-    def test_deeper_queries_detect_sites_on_later_pages(self):
+    def test_legacy_deeper_queries_detect_sites_on_later_pages(self):
         with patch.object(self.service,'ensure_worker'):
             job=self.service.start({'city':'Osasco','segment':'Barbearias','sources':['web'],'limit':1,'auto_import':True})
-        self.assertEqual((job['page_limit'],job['search_pages'],job['max_queries']),(12,2,500))
+        self.assertEqual((job['page_limit'],job['search_pages'],job['max_queries']),(6,1,60))
+        # Existing queued jobs retain their original workflow and explicit budgets.
+        job.update(workflow_version=1, page_limit=12, search_pages=2, max_queries=500)
         def search(query,limit=8,page=1):
             if 'site oficial' in query and page==2:return [result(url='https://estilo1945.example/')]
             return [result(url=f'https://instagram.com/farolteste{i}/') for i in range(40)]
@@ -253,6 +255,7 @@ class SearchTests(unittest.TestCase):
         self.assertIn('Telefone',candidate['coverage']['found'])
         with patch.object(self.service,'ensure_worker'):
             incomplete=self.service.start({'city':'Osasco','segment':'Barbearias','sources':['web'],'limit':1})
+        incomplete.update(workflow_version=1, search_pages=2)
         def unavailable(query,limit=8,page=1):
             if 'site oficial' in query and page==2:raise TimeoutError()
             return [result()]
@@ -262,6 +265,7 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(self.service.read(incomplete['id'])['added'],0)
         with patch.object(self.service,'ensure_worker'):
             directory=self.service.start({'city':'Osasco','segment':'Barbearias','sources':['web'],'limit':1,'auto_import':False})
+        directory.update(workflow_version=1, search_pages=2)
         with patch('discovery.search',return_value=[result(url='https://guiafacil.com/site/farolteste')]),patch('discovery.robots_allows',return_value=False):
             self.service.run(directory,threading.Event())
         self.assertEqual(self.service.read(directory['id'])['results'][0]['site_filter']['status'],'no_site_found')
@@ -274,7 +278,7 @@ class SearchTests(unittest.TestCase):
             self.service.cancel(first['id']);self.service.cancel(second['id'])
             candidate={'name':'Barbearia Farol de teste','sources':[result()]}
             completed={**candidate,'already_saved':True}
-            second.update(status='interrupted',results=[completed],candidates=[candidate,{'name':'Barbearia Segundo Teste','sources':[]}])
+            second.update(workflow_version=1,status='interrupted',results=[completed],candidates=[candidate,{'name':'Barbearia Segundo Teste','sources':[]}])
             with server.connect() as db:self.service.save(db,second)
             self.service.resume(second['id'])
         calls=[]

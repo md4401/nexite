@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 
@@ -33,6 +34,21 @@ def _generic_name(value):
     return (name in {'osasco sp', 'osasco sao paulo', 'barbearia', 'barbearias',
                      'barbearias osasco', 'barbearia osasco', 'resultados', 'diretorio'}
             or name.startswith(('barbearias em osasco', 'barbearia em osasco', 'resultados para')))
+
+
+def _instant(value):
+    if value is None:
+        return datetime.now(timezone.utc)
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        try:
+            parsed = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+        except (TypeError, ValueError):
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
 
 
 def evaluate(lead, now=None):
@@ -84,15 +100,30 @@ def evaluate(lead, now=None):
     website_state = lead.get('website_state')
     manual_evidence = len(str(lead.get('research_evidence') or '').strip()) >= 8
     discovery = lead.get('discovery') if isinstance(lead.get('discovery'), dict) else {}
-    current_job = bool(discovery.get('job_id') and discovery.get('job_id') == discovery.get('current_job_id')
-                       and discovery.get('status') == 'completed'
-                       and discovery.get('website_check_complete') is True
-                       and discovery.get('assessment') in ('not_found', 'social_only')
-                       and not discovery.get('website_candidates'))
-    if website_state not in ('not_found', 'social_only'):
-        issues.append('Verifique e registre que não há site próprio identificado.')
-    elif not manual_evidence and not current_job:
-        issues.append('Registre evidência manual da pesquisa de site ou uma verificação completa da pesquisa atual.')
+    new_verdict = discovery.get('site_verdict')
+    if isinstance(new_verdict, dict):
+        new_verdict = new_verdict.get('status')
+    is_v2 = discovery.get('workflow_version') == 2
+    if website_state == 'exists':
+        issues.append('Site próprio já registrado manualmente; não inclua como comércio sem site.')
+    elif is_v2:
+        expiry_value = discovery.get('site_expires_at')
+        expiry = _instant(expiry_value) if expiry_value else None
+        current = _instant(now)
+        if expiry is None or current is None or expiry <= current:
+            issues.append('A verificação automática de site venceu; pesquise novamente.')
+        elif new_verdict != 'no_site_found':
+            issues.append('A verificação atual não confirmou ausência de site próprio.')
+    else:
+        current_job = bool(discovery.get('job_id') and discovery.get('job_id') == discovery.get('current_job_id')
+                           and discovery.get('status') == 'completed'
+                           and discovery.get('website_check_complete') is True
+                           and discovery.get('assessment') in ('not_found', 'social_only')
+                           and not discovery.get('website_candidates'))
+        if website_state not in ('not_found', 'social_only'):
+            issues.append('Verifique e registre que não há site próprio identificado.')
+        elif not manual_evidence and not current_job:
+            issues.append('Registre evidência manual da pesquisa de site ou uma verificação completa da pesquisa atual.')
 
     # Suggestions are grouped as leads for review; cross-source agreement never verifies a fact.
     suggestions = {}

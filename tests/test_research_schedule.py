@@ -23,6 +23,7 @@ class ResearchScheduleTests(unittest.TestCase):
         self.assertTrue(result['due'])
         self.assertEqual(result['request'], {
             'city': 'Osasco', 'segment': 'Barbearias', 'limit': 5,
+            'neighborhood': 'Centro',
             'page_limit': 6, 'search_pages': 1, 'max_queries': 60,
             'sources': ['maps', 'web', 'instagram', 'facebook'], 'auto_import': True,
         })
@@ -59,6 +60,33 @@ class ResearchScheduleTests(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 plan(config(**changes), [], now=NOW)
+
+    def test_osasco_neighborhood_rotates_using_search_history(self):
+        first = plan(config(), [], now=NOW)
+        self.assertEqual(first['request']['neighborhood'], 'Centro')
+        history = [
+            {'city': 'Osasco', 'neighborhood': 'Centro', 'created_at': '2026-10-06T12:00:00Z'},
+            {'city': 'Osasco, SP', 'neighborhood': 'Presidente Altino', 'created_at': '2026-10-05T12:00:00Z'},
+            {'city': 'Barueri', 'neighborhood': 'Bela Vista', 'created_at': '2026-10-06T13:00:00Z'},
+        ]
+        result = plan(config(), history, now=NOW)
+        self.assertEqual(result['request']['neighborhood'], 'Bela Vista')
+
+        all_visited = history + [
+            {'city': 'Osasco', 'neighborhood': 'Bela Vista', 'created_at': '2026-10-04T12:00:00Z'},
+            {'city': 'Osasco', 'neighborhood': 'Vila Yara', 'created_at': '2026-10-03T12:00:00Z'},
+            {'city': 'Osasco', 'neighborhood': 'Quitaúna', 'created_at': '2026-10-02T12:00:00Z'},
+        ]
+        result = plan(config(), all_visited, now=NOW)
+        self.assertEqual(result['request']['neighborhood'], 'Quitaúna')
+
+    def test_non_osasco_schedule_keeps_general_search(self):
+        result = plan(config(city='Barueri'), [], now=NOW)
+        self.assertNotIn('neighborhood', result['request'])
+
+    def test_legacy_jobs_without_neighborhood_do_not_break_rotation(self):
+        result = plan(config(), [{'city': 'Osasco', 'created_at': '2026-10-06T11:00:00Z'}], now=NOW)
+        self.assertEqual(result['request']['neighborhood'], 'Centro')
 
 
 if __name__ == '__main__':

@@ -1,5 +1,6 @@
 import copy
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from qualification import evaluate
 
@@ -76,6 +77,38 @@ class QualificationTests(unittest.TestCase):
         self.assertFalse(suggestion['verified'])
         self.assertEqual(suggestion['source_count'], 2)
         self.assertEqual(next(row for row in result['coverage'] if row['field'] == 'phone')['status'], 'suggested')
+
+    def test_v2_site_verdict_requires_freshness_without_mutating_manual_state_or_facts(self):
+        current = datetime(2026, 10, 7, tzinfo=timezone.utc)
+        record = lead(website_state='unknown', research_evidence='', discovery={
+            'workflow_version': 2,
+            'site_verdict': 'no_site_found',
+            'site_expires_at': (current + timedelta(days=7)).isoformat(),
+        })
+        before = copy.deepcopy(record)
+        self.assertTrue(evaluate(record, now=current)['eligible_for_preview'])
+        self.assertEqual(record, before)
+
+        for discovery in (
+            {'workflow_version': 2, 'site_verdict': 'no_site_found'},
+            {'workflow_version': 2, 'site_verdict': 'no_site_found',
+             'site_expires_at': (current - timedelta(seconds=1)).isoformat()},
+            {'workflow_version': 2, 'site_verdict': 'possible_site',
+             'site_expires_at': (current + timedelta(days=1)).isoformat()},
+        ):
+            with self.subTest(discovery=discovery):
+                self.assertFalse(evaluate(lead(website_state='unknown', research_evidence='', discovery=discovery),
+                                          now=current)['eligible_for_preview'])
+
+    def test_v2_site_verdict_never_overrides_manual_site_state_and_legacy_stays_compatible(self):
+        current = datetime(2026, 10, 7, tzinfo=timezone.utc)
+        fresh = {'workflow_version': 2, 'site_verdict': 'no_site_found',
+                 'site_expires_at': (current + timedelta(days=1)).isoformat()}
+        self.assertFalse(evaluate(lead(website_state='exists', discovery=fresh), now=current)['eligible_for_preview'])
+        legacy = lead(discovery={'job_id': 'old', 'current_job_id': 'old', 'status': 'completed',
+                                 'website_check_complete': True, 'assessment': 'not_found',
+                                 'website_candidates': []}, research_evidence='')
+        self.assertTrue(evaluate(legacy, now=current)['eligible_for_preview'])
 
 
 if __name__ == '__main__':
