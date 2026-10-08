@@ -25,7 +25,8 @@ class RegistryTests(unittest.TestCase):
         for name in ('QUERY_INTERVAL', 'RETRY_DELAY'):
             p = patch.object(discovery, name, 0); p.start(); self.addCleanup(p.stop)
         self.temp = tempfile.TemporaryDirectory()
-        (Path(self.temp.name) / 'osasco.csv').write_text(CSV, encoding='utf-8')
+        (Path(self.temp.name) / 'osasco-barbearias.csv').write_text(CSV, encoding='utf-8')
+        (Path(self.temp.name) / 'osasco-petshops.csv').write_text(CSV.splitlines()[0] + '\n55555555000105,PET SHOP AMIGO FIEL,RUA C,9,,CENTRO,06010000,,20120101\n', encoding='utf-8')
         p = patch.object(registry, 'ROOT', Path(self.temp.name)); p.start(); self.addCleanup(p.stop)
         registry.load.cache_clear()
         self.addCleanup(registry.load.cache_clear)
@@ -61,11 +62,15 @@ class RegistryTests(unittest.TestCase):
         return self.service.read(job['id'])
 
     def test_seeds_prefer_district_then_age_and_skip_unusable_or_known_rows(self):
-        names = [seed['name'] for seed in registry.seeds('Osasco - SP', 'Centro', limit=5)]
+        names = [seed['name'] for seed in registry.seeds('Osasco - SP', 'Barbearias', 'Centro', limit=5)]
         self.assertEqual(names, ['Barbearia Navalha De Ouro', 'Barbearia Farol Alto'])
-        self.assertEqual([seed['name'] for seed in registry.seeds('Osasco', '', limit=5)][0], 'Barbearia Farol Alto')
-        self.assertEqual(len(registry.seeds('Osasco', '', skip={'11111111000101'}, limit=5)), 1)
-        self.assertEqual(registry.seeds('Barueri', '', limit=5), [])
+        self.assertEqual([seed['name'] for seed in registry.seeds('Osasco', 'barbearia', '', limit=5)][0], 'Barbearia Farol Alto')
+        self.assertEqual(len(registry.seeds('Osasco', 'Barbearias', '', skip={'11111111000101'}, limit=5)), 1)
+        self.assertEqual(registry.seeds('Barueri', 'Barbearias', '', limit=5), [])
+        # Each segment has its own extract, whatever spelling the operator typed.
+        for typed in ('petshop', 'Pet shops', 'PET SHOP'):
+            self.assertEqual([seed['name'] for seed in registry.seeds('Osasco', typed, limit=5)], ['Pet Shop Amigo Fiel'])
+        self.assertEqual(registry.seeds('Osasco', 'Padarias', limit=5), [])
 
     def test_registered_business_without_site_is_imported_as_suggestions(self):
         saved = self.research(neighborhood='Centro')
@@ -118,6 +123,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(discovery.domain_labels('Barbearia Navalha de Ouro'),
                          ['barbearianavalhadeouro', 'navalhadeouro', 'barbearianavalhaouro', 'navalhaouro'])
         self.assertEqual(discovery.domain_labels('Barbearia Osasco'), [])
+        self.assertEqual(discovery.domain_labels('Pet Shop Amigo Fiel'), ['petshopamigofiel', 'amigofiel'])
 
     def test_results_sharing_a_phone_and_a_name_word_are_one_business(self):
         first = {'name': 'Sr Morais barbearia', 'city': 'Osasco', 'facts': [{'field': 'phone', 'value': '(11) 99697-2262'}]}

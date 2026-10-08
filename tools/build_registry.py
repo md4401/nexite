@@ -1,9 +1,9 @@
-"""Extract one city's barbershops from the Receita Federal CNPJ open data.
+"""Extract one city's businesses, per segment, from the Receita Federal CNPJ open data.
 
 Standard library only. Downloads each Estabelecimentos archive, keeps the few
 matching rows and deletes the archive, so it runs on a small CI disk.
 
-    python tools/build_registry.py --city OSASCO --out datasets/osasco.csv
+    python tools/build_registry.py --city OSASCO --out datasets
 """
 from __future__ import annotations
 
@@ -22,9 +22,12 @@ from urllib import request
 # Public share published by the Receita Federal; the token is the share id, not a credential.
 SHARE = 'https://arquivos.receitafederal.gov.br/public.php/webdav/'
 TOKEN = 'YggdBLfdninEJX9'
-CNAE = '9602'  # class 96.02: hairdressing and other beauty treatment
-# A surname such as BARBOSA must not match, so the trade word itself is required.
-TRADE = re.compile(r'BARBEAR|BARBER|BARBEIR')
+# Activity code prefixes plus the trade word required in the trade name. The word matters:
+# a surname such as BARBOSA must not match, and most rows of these classes are other trades.
+SEGMENTS = {
+    'barbearias': (('9602',), re.compile(r'BARBEAR|BARBER|BARBEIR')),  # hairdressing and beauty treatment
+    'petshops': (('4789004', '9609208'), re.compile(r'PET ?SHOP|\bPETS?\b|BANHO E TOSA')),  # pet retail and pet grooming
+}
 FIELDS = ('cnpj', 'name', 'street', 'number', 'complement', 'district', 'cep', 'phone', 'since')
 
 
@@ -69,44 +72,50 @@ def record(row):
             'cep': row[18].strip(), 'phone': phone if len(phone) in (10, 11) else '', 'since': row[10].strip()}
 
 
-def wanted(row, code, uf):
+def segments(row, code, uf):
+    """Segments an active registration of this city belongs to."""
     if len(row) != 30:
         raise SystemExit(f'Unexpected layout: {len(row)} columns instead of 30.')
     if row[20] != code or row[5] != '02':  # other city, or not an active registration
-        return False
+        return []
     if row[19] != uf:
         raise SystemExit('Municipality code and state disagree; the file layout changed.')
     activities = [row[11], *row[12].split(',')]
-    return any(activity.startswith(CNAE) for activity in activities) and bool(TRADE.search(row[4].upper()))
+    return [name for name, (prefixes, trade) in SEGMENTS.items()
+            if any(activity.startswith(prefixes) for activity in activities) and trade.search(row[4].upper())]
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--city', default='OSASCO')
     parser.add_argument('--uf', default='SP')
-    parser.add_argument('--out', type=Path, default=Path('datasets/osasco.csv'))
+    parser.add_argument('--out', type=Path, default=Path('datasets'), help='folder for <city>-<segment>.csv')
     parser.add_argument('--month', default='')
     parser.add_argument('--files', default='0-9', help='archive range, for a quick partial check')
     args = parser.parse_args()
     month = args.month or latest_month()
     code = city_code(month, args.city)
     first, last = (int(part) for part in args.files.split('-'))
-    found = {}
+    found = {name: {} for name in SEGMENTS}
     for index in range(first, last + 1):
         for row in rows(month, f'Estabelecimentos{index}.zip'):
-            if wanted(row, code, args.uf):
+            for name in segments(row, code, args.uf):
                 item = record(row)
-                found[item['cnpj']] = item
-        print(f'Estabelecimentos{index}: {len(found)} matches so far', flush=True)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    with args.out.open('w', encoding='utf-8', newline='') as target:
-        writer = csv.DictWriter(target, FIELDS, lineterminator='\n')
-        writer.writeheader()
-        writer.writerows(sorted(found.values(), key=lambda item: item['cnpj']))
-    args.out.with_suffix('.json').write_text(json.dumps(
-        {'source': 'Receita Federal — Dados Abertos CNPJ', 'month': month, 'city': args.city, 'uf': args.uf,
-         'cnae_class': CNAE, 'trade_name_pattern': TRADE.pattern, 'rows': len(found), 'generated_at': datetime.now(timezone.utc).isoformat()}, indent=1) + '\n', encoding='utf-8')
-    print(f'{len(found)} rows written to {args.out} from {month}')
+                found[name][item['cnpj']] = item
+        print(f'Estabelecimentos{index}: ' + ', '.join(f'{name} {len(items)}' for name, items in found.items()), flush=True)
+    args.out.mkdir(parents=True, exist_ok=True)
+    for name, items in found.items():
+        target = args.out / f'{args.city.lower()}-{name}.csv'
+        with target.open('w', encoding='utf-8', newline='') as handle:
+            writer = csv.DictWriter(handle, FIELDS, lineterminator='\n')
+            writer.writeheader()
+            writer.writerows(sorted(items.values(), key=lambda item: item['cnpj']))
+        prefixes, trade = SEGMENTS[name]
+        target.with_suffix('.json').write_text(json.dumps(
+            {'source': 'Receita Federal — Dados Abertos CNPJ', 'month': month, 'city': args.city, 'uf': args.uf, 'segment': name,
+             'cnae_prefixes': prefixes, 'trade_name_pattern': trade.pattern, 'rows': len(items),
+             'generated_at': datetime.now(timezone.utc).isoformat()}, indent=1) + '\n', encoding='utf-8')
+        print(f'{len(items)} rows written to {target} from {month}')
 
 
 if __name__ == '__main__':

@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 _GENERIC = {
     "barbearia", "barbearias", "barber", "barbershop", "shop", "de", "do", "da",
     "em", "osasco", "sp", "sao", "paulo", "unidade", "oficial", "site", "home", "ltda", "eireli", "mei", "epp",
+    "pet", "pets", "petshop",
 }
 _ADDRESS_WORDS = {"rua", "r", "avenida", "av", "alameda", "travessa", "estrada", "rodovia"}
 _BOOKING = ("booksy.com", "appbarber.com.br", "fresha.com", "trinks.com")

@@ -1,4 +1,4 @@
-"""Research seeds from the official company registry extract in datasets/<city>.csv.
+"""Research seeds from the official company registry extract in datasets/<city>-<segment>.csv.
 
 The extract is built by tools/build_registry.py from Receita Federal open data.
 A registered trade name and address identify the business; whether it has a
@@ -17,10 +17,16 @@ SOURCE = 'Receita Federal — cadastro CNPJ (dados abertos)'
 CONFIDENCE = 'cadastro oficial (CNPJ)'
 
 
-@lru_cache(maxsize=4)
-def load(city_key):
-    path = ROOT / (city_key.replace(' ', '-') + '.csv')
-    if not city_key or not path.is_file():
+def segment_key(segment):
+    """File name part for what the operator typed: "Barbearias", "petshop" and "Pet shops" all resolve."""
+    text = research_quality._normalize(segment).replace(' ', '')
+    return 'barbearias' if 'barb' in text else 'petshops' if 'pet' in text else ''
+
+
+@lru_cache(maxsize=8)
+def load(city_key, segment):
+    path = ROOT / f"{city_key.replace(' ', '-')}-{segment}.csv"
+    if not city_key or not segment or not path.is_file():
         return ()
     with path.open(encoding='utf-8', newline='') as source:
         return tuple(csv.DictReader(source))
@@ -33,10 +39,10 @@ def address(row, city):
     return ', '.join(part for part in (district, city, cep) if part)
 
 
-def seeds(city, neighborhood='', skip=(), limit=5):
+def seeds(city, segment, neighborhood='', skip=(), limit=5):
     """Businesses not researched yet: the requested district first, then the longest established."""
     wanted = research_quality._normalize(neighborhood)
-    rows = [row for row in load(research_quality._city_key(city))
+    rows = [row for row in load(research_quality._city_key(city), segment_key(segment))
             if row['cnpj'] not in skip and row['number'].isdigit() and research_quality._tokens(row['name'])]
     rows.sort(key=lambda row: (bool(wanted) and wanted not in research_quality._normalize(row['district']), row['since'] or '9', row['cnpj']))
     return [{'name': row['name'].title(), 'sources': [], '_seed_key': 'cnpj:' + row['cnpj'],

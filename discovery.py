@@ -39,7 +39,7 @@ LIVE_MAPS = {}  # Google Places content is transient and never copied into SQLit
 DISCOVERY_LEASE_SECONDS = 240
 LEASE_CHECK_SECONDS = 5
 # ponytail: one pilot city; add a row per city when the pilot expands.
-BOOKING_LISTINGS = {'osasco': 'https://booksy.com/pt-br/s/barbearias/984720_osasco'}
+BOOKING_LISTINGS = {('osasco', 'barbearias'): 'https://booksy.com/pt-br/s/barbearias/984720_osasco'}
 
 
 def cloud_mode():
@@ -242,7 +242,7 @@ def schema_nodes(obj):
 
 
 def name_tokens(name):
-    return {t for t in normalize(name).split() if t not in {'barbearia', 'barbearias', 'barber', 'shop', 'de', 'do', 'da', 'em', 'osasco', 'sp', 'sao', 'paulo', 'unidade'} and len(t) > 2}
+    return {t for t in normalize(name).split() if t not in {'barbearia', 'barbearias', 'barber', 'shop', 'pet', 'pets', 'petshop', 'de', 'do', 'da', 'em', 'osasco', 'sp', 'sao', 'paulo', 'unidade'} and len(t) > 2}
 
 
 def identity_matches(name, text):
@@ -382,15 +382,15 @@ def maps_details(place_id):
         raise ValueError(f'Detalhes do Google Maps indisponíveis ({type(exc).__name__}). Confira a configuração.') from None
 
 
-def listing_seeds(city, known, limit):
+def listing_seeds(city, segment, known, limit):
     """Businesses listed on a booking platform for the city: active, reachable and usually without a site of their own."""
-    base = BOOKING_LISTINGS.get(research_quality._city_key(city))
+    base = BOOKING_LISTINGS.get((research_quality._city_key(city), registry.segment_key(segment)))
     found = []
     for page in range(1, 4) if base and limit > 0 else ():
         url = base + (f'?businessesPage={page}' if page > 1 else '')
         if not robots_allows(url):
             break
-        links = list(dict.fromkeys(re.findall(r'/pt-br/\d+_[a-z0-9-]+_barbearias_\d+_[a-z0-9-]+', fetch_public(url)[0])))
+        links = list(dict.fromkeys(re.findall(r'/pt-br/\d+_[a-z0-9-]+_[a-z0-9-]+_\d+_[a-z0-9-]+', fetch_public(url)[0])))
         if not links:
             break
         for path in links:
@@ -426,8 +426,9 @@ def domain_labels(name):
     words = normalize(name).split()
     tokens = name_tokens(name)
     core = ''.join(word for word in words if word in tokens)
-    options = [''.join(words), ''.join(word for word in words if word not in ('barbearia', 'barbearias', 'barber', 'shop')),
-               'barbearia' + core, core]
+    trades = ('barbearia', 'barbearias', 'barber', 'shop', 'pet', 'pets', 'petshop')
+    trade = 'petshop' if {'pet', 'pets', 'petshop'} & set(words) else 'barbearia'
+    options = [''.join(words), ''.join(word for word in words if word not in trades), trade + core, core]
     return [label for label in dict.fromkeys(options) if tokens and 6 <= len(label) <= 40][:4]
 
 
@@ -1315,9 +1316,9 @@ class DiscoveryService:
                 for result in json.loads(row['data']).get('results', []):
                     numbers.add(research_quality._registry_number(result))
                     pages.update(clean_url(source.get('url', '')) for source in result.get('sources', []))
-        seeds = registry.seeds(job['city'], job.get('neighborhood', ''), numbers - {''}, job['limit'])
+        seeds = registry.seeds(job['city'], job['segment'], job.get('neighborhood', ''), numbers - {''}, job['limit'])
         try:
-            seeds += listing_seeds(job['city'], pages, job['limit'] - len(seeds))
+            seeds += listing_seeds(job['city'], job['segment'], pages, job['limit'] - len(seeds))
         except (OSError, ValueError):
             job['warnings'].append('Listagem de agendamento indisponível; a pesquisa seguiu pelas outras fontes.')
         return seeds

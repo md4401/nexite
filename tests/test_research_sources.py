@@ -35,12 +35,13 @@ class SourceTests(unittest.TestCase):
         pages = iter([(LISTING, ''), ('<html>fim</html>', '')])
         known = {'https://booksy.com/pt-br/2_garage-barbearia_barbearias_984720_osasco'}
         with patch('discovery.robots_allows', return_value=True), patch('discovery.fetch_public', side_effect=lambda url, *a: next(pages)):
-            seeds = discovery.listing_seeds('Osasco - SP', known, 5)
+            seeds = discovery.listing_seeds('Osasco - SP', 'Barbearias', known, 5)
         # The known profile and the one whose name is only the trade word are skipped.
         self.assertEqual([(seed['name'], seed['sources'][0]['url']) for seed in seeds],
                          [('Barbearia Dom Camilio', 'https://booksy.com/pt-br/1_barbearia-dom-camilio_barbearias_984720_osasco')])
-        self.assertEqual(discovery.listing_seeds('Barueri', set(), 5), [])
-        self.assertEqual(discovery.listing_seeds('Osasco', set(), 0), [])
+        self.assertEqual(discovery.listing_seeds('Barueri', 'Barbearias', set(), 5), [])
+        self.assertEqual(discovery.listing_seeds('Osasco', 'petshop', set(), 5), [])
+        self.assertEqual(discovery.listing_seeds('Osasco', 'Barbearias', set(), 0), [])
 
     def test_site_issues_flag_what_a_visitor_would_notice(self):
         good = '<html><head><meta name="viewport" content="width=device-width"></head><body>' + 'Corte e barba. ' * 60 + '</body></html>'

@@ -1,6 +1,6 @@
 name: Company registry extract
 
-# Rebuilds datasets/osasco.csv from the Receita Federal open data (published monthly).
+# Rebuilds datasets/<city>-<segment>.csv from the Receita Federal open data (published monthly).
 on:
   schedule:
     - cron: '23 6 20 * *'
@@ -22,13 +22,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python tools/build_registry.py --city OSASCO --uf SP --out datasets/osasco.csv
+      - run: python tools/build_registry.py --city OSASCO --uf SP --out datasets
       - name: Commit when the extract changed
         run: |
           git add datasets
-          if git diff --cached --quiet -- datasets/osasco.csv; then
+          if git diff --cached --quiet -- 'datasets/*.csv'; then
             echo "No change in the extract."
           else
             git -c user.name="nexite-registry" -c user.email="actions@users.noreply.github.com" commit -m "Refresh company registry extract"
+            # The build takes most of an hour; main may have moved meanwhile.
+            git pull --rebase origin main
             git push
           fi
