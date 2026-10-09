@@ -68,6 +68,19 @@ class CommerceHttpTests(unittest.TestCase):
         value = base64.b64encode(b'admin:local-test-password-123').decode()
         return {'Authorization': 'Basic ' + value}
 
+    def ready_lead(self, name):
+        """A real business with the confirmed facts a preview needs, and its preview."""
+        lead = self.add_lead(name, '')
+        with server.connect() as db:
+            lead = server.get_lead(db, lead['id'])
+            lead['website_state'] = 'not_found'
+            lead['facts'] = [{'id': field, 'field': field, 'value': value, 'source': 'Fonte de teste', 'verified': True, 'at': server.now()}
+                             for field, value in (('name', name), ('address', 'Rua das Flores, 100, Osasco'), ('services', 'Corte'))]
+            self.assertEqual(server.blockers(lead), [])
+            server.make_preview(db, lead)
+            server.store_lead(db, lead)
+        return lead
+
     def add_lead(self, name, phone):
         with server.connect() as db:
             return server.new_lead(db, {'name': name, 'city': 'Osasco', 'segment': 'Barbearias', 'phone': phone})
@@ -217,6 +230,53 @@ class CommerceHttpTests(unittest.TestCase):
         self.assertEqual(saved['facts'][0]['confirmed_by'], 'admin')
         saved = post('edit', website_state='not_found', research_evidence='Conferência de teste')
         self.assertEqual(saved['research_by'], 'admin')
+
+    def test_preview_counts_outside_visits_and_turns_into_a_request(self):
+        lead = self.ready_lead('Barbearia Do Link')
+        link = '/preview/' + lead['preview']['token']
+        browser = {'User-Agent': 'Mozilla/5.0 (Linux; Android 14) Chrome/130 Mobile'}
+        page = self.request('GET', link, headers=browser)[2].decode()
+        self.assertIn('href="/public/quero/' + lead['preview']['token'] + '"', page)
+        self.assertIn('<meta property="og:title" content="Barbearia Do Link">', page)
+        # Not counted: a second visit within ten minutes, the operator, a link-preview robot, a HEAD request.
+        self.request('GET', link, headers=browser)
+        self.request('GET', link, headers={**browser, **self.admin_header()})
+        self.request('GET', link, headers={'User-Agent': 'WhatsApp/2.23'})
+        self.request('HEAD', link, headers={'User-Agent': 'Mozilla/5.0 other'})
+        state = json.loads(self.request('GET', '/api/state', headers=self.admin_header())[2])
+        self.assertEqual(state['leads'][0]['preview_opens']['count'], 1)
+        full = json.loads(self.request('GET', '/api/leads/' + lead['id'], headers=self.admin_header())[2])
+        self.assertEqual(full['preview_opens']['count'], 1)
+        # The owner asks for the site from the preview: same business, now a request with a private link.
+        form = self.request('GET', '/public/quero/' + lead['preview']['token'])[2].decode()
+        csrf = re.search(r'name="csrf" value="([^"]+)"', form)[1]
+        body = urlencode({'csrf': csrf, 'person': 'Dona Teste', 'phone': '11 97777-1234', 'role': 'Gerente', 'consent': 'on'})
+        headers = {'Content-Type': 'application/x-www-form-urlencoded', 'Origin': 'http://' + self.host}
+        status, sent, _ = self.request('POST', '/public/claim/' + lead['preview']['token'], body, headers)
+        self.assertEqual(status, 303)
+        self.assertTrue(sent['Location'].startswith('/cliente/'))
+        with server.connect() as db:
+            saved = server.get_lead(db, lead['id'])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM leads').fetchone()[0], 1)
+        self.assertEqual((saved['intake']['person'], saved['intake']['via'], saved['phone'], saved['consent']['allowed']),
+                         ('Dona Teste', 'preview', '5511977771234', False))
+        self.assertIn(('phone', '5511977771234', False), [(f['field'], f['value'], f['verified']) for f in saved['facts']])
+        # Asked once: the button leaves the preview and a second request is refused.
+        self.assertNotIn('/public/quero/', self.request('GET', link, headers=browser)[2].decode())
+        self.assertEqual(self.request('POST', '/public/claim/' + lead['preview']['token'], body, headers)[0], 400)
+        self.assertEqual(self.request('POST', '/public/claim/' + lead['preview']['token'], urlencode({'person': 'X', 'phone': '11 97777-1234', 'consent': 'on'}), headers)[0], 400)
+
+    def test_flyer_carries_a_code_for_the_preview_and_needs_the_operator(self):
+        lead = self.ready_lead('Barbearia Do Folheto')
+        self.assertEqual(self.request('GET', '/api/flyer/' + lead['id'])[0], 401)
+        status, _, body = self.request('GET', '/api/flyer/' + lead['id'], headers=self.admin_header())
+        page = body.decode()
+        self.assertEqual(status, 200)
+        self.assertIn('<svg', page)
+        self.assertIn('/preview/' + lead['preview']['token'], page)
+        self.assertIn('Barbearia Do Folheto', page)
+        bare = self.add_lead('Barbearia Sem Previa', '')
+        self.assertEqual(self.request('GET', '/api/flyer/' + bare['id'], headers=self.admin_header())[0], 400)
 
     def test_list_is_a_summary_and_the_opened_business_is_read_in_full(self):
         lead = self.add_lead('Barbearia Resumo', '11 98888-1111')

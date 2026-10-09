@@ -253,7 +253,29 @@ def render_preview(lead, standalone=False):
     assets = asset_storage.active(lead)
     asset_storage.files(media_root(), lead['id'], assets)
     prefix = '/public/preview-assets/' + lead['preview']['token'] if assets and not standalone else None
-    return site_factory.render_site(lead, asset_urls=asset_storage.urls(assets, prefix))
+    claim = '' if standalone or lead.get('intake') or not lead.get('preview') else '/public/quero/' + lead['preview']['token']
+    return site_factory.render_site(lead, asset_urls=asset_storage.urls(assets, prefix), claim_url=claim)
+
+
+OPENED = ': demonstração aberta pelo link'
+
+
+def preview_lead(db, token):
+    """The business a preview link belongs to, or None."""
+    if not re.fullmatch(r'[A-Za-z0-9_-]{16,80}', token):
+        return None
+    for row in db.execute('SELECT data FROM leads'):
+        lead = json.loads(row['data'])
+        if lead.get('preview') and secrets.compare_digest(lead['preview']['token'], token):
+            return lead
+    return None
+
+
+def preview_opens(db, lead_id=None):
+    """How often each preview was opened by someone other than the operator: the clearest sign of interest there is."""
+    rows = db.execute('SELECT lead_id, COUNT(*) AS opens, MAX(at) AS last FROM events WHERE title LIKE ?' +
+                      (' AND lead_id=?' if lead_id else '') + ' GROUP BY lead_id', ('%' + OPENED,) + ((lead_id,) if lead_id else ()))
+    return {row['lead_id']: {'count': row['opens'], 'last': row['last']} for row in rows}
 
 
 def csrf_token():
@@ -455,6 +477,30 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith('/site/'):
             result = COMMERCE.published(path.removeprefix('/site/'))
             return self.reply(200, result, 'text/html; charset=utf-8') if result else self.reply(404, {'error': 'Site indisponível.'})
+        if path.startswith('/public/quero/'):
+            token = path.removeprefix('/public/quero/')
+            with connect() as db:
+                lead = preview_lead(db, token)
+            if not lead or lead['archived'] or lead['demo'] or not preview_current(lead):
+                return self.reply(404, commerce.page('Demonstração indisponível', '<p>Este link expirou ou foi atualizado.</p>'), 'text/html; charset=utf-8')
+            if lead.get('intake'):
+                return self.reply(200, commerce.page('Pedido recebido', '<p>Já recebemos este pedido. A equipe entra em contato pelo telefone informado.</p>'), 'text/html; charset=utf-8')
+            return self.reply(200, commerce.claim_page(lead['name'], token, csrf_token()), 'text/html; charset=utf-8')
+        match = re.fullmatch(r'/api/flyer/([a-f0-9]+)', path)
+        if match:
+            try:
+                import segno  # only this page needs it
+                with connect() as db:
+                    lead = get_lead(db, match[1])
+                    base = COMMERCE.config(db)['public_base'] or 'http://' + self.headers.get('Host', '')
+                if lead['archived'] or lead['demo'] or not preview_current(lead):
+                    raise ValueError('Gere a demonstração de um negócio real antes de imprimir o folheto.')
+                link = base + '/preview/' + lead['preview']['token']
+                code = segno.make(link, error='m').svg_inline(scale=7, border=2)
+                until = datetime.fromisoformat(lead['preview']['expires_at']).strftime('%d/%m/%Y')
+                return self.reply(200, '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Folheto · ' + html.escape(lead['name']) + '</title><style>body{margin:0;font:18px/1.5 system-ui;color:#000;background:#fff}main{max-width:560px;margin:0 auto;padding:40px 28px;text-align:center}h1{font-size:30px;line-height:1.15;margin:12px 0}small{display:block;color:#444;margin-top:24px;word-break:break-all}svg{width:260px;height:260px;margin:18px auto;display:block}.tip{font-size:14px;color:#444}@media print{.tip{display:none}}</style><main><p>Fizemos uma demonstração de site para</p><h1>' + html.escape(lead['name']) + '</h1><p>Aponte a câmera do celular para o código e veja como ficaria.</p>' + code + '<p>Ver não custa nada. Se gostar, toque em <strong>Quero este site</strong>.</p><small>Demonstração disponível até ' + until + ' · ' + html.escape(link) + '</small><small>Nexite · sites para barbearias de Osasco</small><p class="tip">Para imprimir, use o menu do navegador (Imprimir). Esta linha não sai no papel.</p></main></html>', 'text/html; charset=utf-8')
+            except ValueError as exc:
+                return self.reply(400, {'error': str(exc)})
         if path == '/checkout/return':
             return self.reply(200, commerce.page('Confira seu pedido no link privado', '<p>O retorno do checkout não confirma o pagamento. A confirmação depende da consulta ao provedor. Reabra seu link privado para acompanhar o pedido.</p>'), 'text/html; charset=utf-8')
         if path == '/webhooks/whatsapp':
@@ -467,6 +513,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/state':
             with connect() as db:
                 leads = [listed(json.loads(r['data'])) for r in db.execute('SELECT data FROM leads ORDER BY rowid DESC')]
+                opens = preview_opens(db)
+                for lead in leads:
+                    if lead['id'] in opens:
+                        lead['preview_opens'] = opens[lead['id']]
                 events = [dict(r) for r in db.execute('SELECT * FROM events ORDER BY id DESC LIMIT 12')]
                 cfg = settings(db)
                 storage = 'postgres' if isinstance(db, database.PostgresConnection) else 'sqlite'
@@ -506,7 +556,9 @@ class Handler(BaseHTTPRequestHandler):
         if re.fullmatch(r'/api/leads/[a-f0-9]+', path):
             try:
                 with connect() as db:
-                    return self.reply(200, listed(get_lead(db, path.removeprefix('/api/leads/'))))
+                    lead = listed(get_lead(db, path.removeprefix('/api/leads/')))
+                    lead.update({'preview_opens': opens} if (opens := preview_opens(db, lead['id']).get(lead['id'])) else {})
+                    return self.reply(200, lead)
             except ValueError as exc:
                 return self.reply(404, {'error': str(exc)})
         if path.startswith('/api/discovery/jobs/'):
@@ -516,18 +568,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(404, {'error':str(exc)})
         if path.startswith('/preview/'):
             token = path.removeprefix('/preview/')
-            if not re.fullmatch(r'[A-Za-z0-9_-]{16,80}', token):
-                return self.reply(404, {'error': 'Demonstração não encontrada.'})
             with connect() as db:
-                for r in db.execute('SELECT data FROM leads'):
-                    lead = json.loads(r['data'])
-                    if lead.get('preview') and secrets.compare_digest(lead['preview']['token'], token):
-                        if lead['archived'] or not preview_current(lead):
-                            return self.reply(410, '<h1>Esta demonstração expirou ou foi atualizada.</h1>', 'text/html; charset=utf-8')
-                        try:
-                            return self.reply(200, render_preview(lead), 'text/html; charset=utf-8')
-                        except ValueError as exc:
-                            return self.reply(409, {'error': str(exc)})
+                lead = preview_lead(db, token)
+                if lead:
+                    if lead['archived'] or not preview_current(lead):
+                        return self.reply(410, '<h1>Esta demonstração expirou ou foi atualizada.</h1>', 'text/html; charset=utf-8')
+                    try:
+                        page = render_preview(lead)
+                    except ValueError as exc:
+                        return self.reply(409, {'error': str(exc)})
+                    # One record per business every ten minutes, and none for the operator or for link-preview robots.
+                    robot = re.search(r'bot|crawl|spider|preview|whatsapp|facebookexternalhit|telegram|slack|curl|python', self.headers.get('User-Agent', ''), re.I)
+                    recent = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+                    if self.command == 'GET' and not lead['demo'] and not self.headers.get('Authorization') and not robot and not db.execute(
+                            'SELECT 1 FROM events WHERE lead_id=? AND title LIKE ? AND at>? LIMIT 1', (lead['id'], '%' + OPENED, recent)).fetchone():
+                        event(db, lead['id'], lead['name'] + OPENED)
+                    return self.reply(200, page, 'text/html; charset=utf-8')
             return self.reply(404, {'error': 'Demonstração não encontrada.'})
         if path.startswith('/api/export/'):
             try:
@@ -636,6 +692,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Formulário inválido.')
             values = parse_qs(self.rfile.read(size).decode('utf-8'), max_num_fields=20)
             data = {k: v[-1] for k, v in values.items()}
+            if path.startswith('/public/claim/'):
+                if not csrf_valid(data.get('csrf')):
+                    raise ValueError('Formulário expirado. Reabra a página e tente novamente.')
+                with connect() as db:
+                    lead = preview_lead(db, path.removeprefix('/public/claim/'))
+                if not lead or not preview_current(lead):
+                    raise ValueError('Demonstração indisponível.')
+                data['consent'] = data.get('consent') == 'on'
+                return self.reply(303, '', 'text/plain', {'Location': COMMERCE.claim(lead['id'], data)['path']})
             if path == '/public/intake':
                 if not csrf_valid(data.get('csrf')):
                     raise ValueError('Formulário expirado. Reabra a página e tente novamente.')

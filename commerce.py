@@ -187,6 +187,34 @@ class CommerceService:
             raise ValueError('Link indisponível.')
         return dict(row), lead
 
+    def claim(self, lead_id, data):
+        """The owner saw the preview and asks for the site: the researched business becomes a request, like the form."""
+        if data.get('company_url'):
+            raise ValueError('Não foi possível receber o formulário.')
+        if data.get('consent') is not True:
+            raise ValueError('Confirme a autorização de contato.')
+        person = str(data.get('person', '')).strip()[:160]
+        if len(person) < 2:
+            raise ValueError('Informe seu nome.')
+        normalized = phone(data.get('phone'))
+        role = data.get('role') if data.get('role') in ROLES else ''
+        with self.connect() as db:
+            lead = self.get_lead(db, lead_id)
+            if lead.get('demo') or lead.get('archived'):
+                raise ValueError('Demonstração indisponível.')
+            if lead.get('intake'):
+                raise ValueError('Já recebemos este pedido. A equipe entra em contato pelo telefone informado.')
+            # Declared by whoever opened the link: a suggestion until the phone is validated, as with the form.
+            lead['intake'] = {'person': person, 'role': role, 'at': now(), 'consent_text': CONSENT_TEXT, 'via': 'preview'}
+            lead['phone'] = normalized
+            if not any(f['field'] == 'phone' and re.sub(r'\D', '', str(f['value']))[-10:] == normalized[-10:] for f in lead['facts']):
+                lead['facts'].append({'id': secrets.token_hex(6), 'field': 'phone', 'value': normalized,
+                                      'source': 'Declaração do responsável na demonstração', 'origin': 'customer_intake',
+                                      'verified': False, 'at': now()})
+            self.store_lead(db, lead)
+            self.event(db, lead_id, f"{lead['name']}: pedido feito pela demonstração por {person}")
+        return self.portal(lead_id)
+
     def intake(self, data):
         if data.get('company_url'):
             raise ValueError('Não foi possível receber o formulário.')
@@ -638,6 +666,10 @@ def page(title, content):
 
 def intake_page(csrf):
     return page('Veja uma proposta de site para sua barbearia', f'''<p>Cadastre os dados da sua barbearia. A demonstração usa as informações que você confirmar. O envio não gera cobrança.</p><form method="post" action="/public/intake"><input type="hidden" name="csrf" value="{html.escape(csrf)}"><div hidden><label>Seu site<input name="company_url" tabindex="-1" autocomplete="off"></label></div><label>Nome da barbearia<input name="name" required maxlength="160"></label><label>Seu nome<input name="person" required maxlength="160"></label><label>WhatsApp com DDD<input name="phone" type="tel" required maxlength="30"></label><label>Endereço em Osasco<input name="address" required maxlength="500"></label><label>Serviços (um por linha)<textarea name="services" required rows="4" maxlength="2000"></textarea></label><label>Horário de funcionamento (opcional)<input name="hours" maxlength="300" placeholder="Ex.: terça a sábado, 9h às 19h"></label><label>Sua função na barbearia<select name="role"><option value="">Prefiro não informar</option>{''.join(f'<option>{html.escape(role)}</option>' for role in ROLES)}</select></label><label><input type="checkbox" name="no_site" required> Minha barbearia fica em Osasco e ainda não tem site próprio.</label><label><input type="checkbox" name="consent" required> {html.escape(CONSENT_TEXT)}</label><p><small>Os dados serão usados para preparar a demonstração e atender esta solicitação. Pedidos de correção ou exclusão podem ser feitos pelo canal de atendimento da Nexite. A identidade e os dados precisam ser confirmados antes da publicação.</small></p><button>Solicitar minha demonstração</button></form>''')
+
+
+def claim_page(name, token, csrf):
+    return page('Quero o site da ' + name, f'''<p>Deixe seu contato e a Nexite confirma os dados com você antes de publicar. O envio não gera cobrança.</p><form method="post" action="/public/claim/{html.escape(token)}"><input type="hidden" name="csrf" value="{html.escape(csrf)}"><div hidden><label>Seu site<input name="company_url" tabindex="-1" autocomplete="off"></label></div><label>Seu nome<input name="person" required maxlength="160"></label><label>WhatsApp com DDD<input name="phone" type="tel" required maxlength="30"></label><label>Sua função no negócio<select name="role"><option value="">Prefiro não informar</option>{''.join(f'<option>{html.escape(role)}</option>' for role in ROLES)}</select></label><label><input type="checkbox" name="consent" required> {html.escape(CONSENT_TEXT)}</label><button>Quero este site</button></form><p><a href="/preview/{html.escape(token)}">Voltar à demonstração</a></p>''')
 
 
 def portal_page(service, token):

@@ -120,7 +120,7 @@ def _image(asset: Mapping[str, object], url: str, *, cover: bool = False) -> str
 
 
 def render_site(lead: Mapping[str, object], final: bool = False,
-                asset_urls: Mapping[str, str] | None = None) -> str:
+                asset_urls: Mapping[str, str] | None = None, claim_url: str = "") -> str:
     """Render a safe standalone site from confirmed facts in a lead mapping.
 
     Preview output is always marked and excluded from indexing. Final output is
@@ -173,7 +173,10 @@ def render_site(lead: Mapping[str, object], final: bool = False,
         banner = ""
     else:
         banner = "DEMONSTRAÇÃO · Proposta de site. Publicação sujeita à aprovação do responsável."
-    banner_html = f'<aside class="notice">{_text(banner)}</aside>' if banner else ""
+    # On a live preview the owner can ask for the site right there; exported and final pages carry no such link.
+    claim_html = (f' <a href="{_text(claim_url)}" style="display:inline-block;margin-left:8px;padding:4px 12px;border-radius:999px;'
+                  f'background:#111;color:#fff;font-weight:700;text-decoration:none">Quero este site</a>') if claim_url and not demo and not final else ""
+    banner_html = f'<aside class="notice">{_text(banner)}{claim_html}</aside>' if banner else ""
 
     segment = _segment(lead.get("segment"))
     copy = SEGMENTS.get(segment, FALLBACK)
@@ -268,6 +271,8 @@ def render_site(lead: Mapping[str, object], final: bool = False,
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="{robots}">
 <meta name="description" content="{safe_description}">
+<meta property="og:title" content="{safe_name}"><meta property="og:description" content="{safe_description}">
+<meta property="og:type" content="website"><meta property="og:locale" content="pt_BR">
 <meta name="referrer" content="no-referrer"><link rel="icon" href="data:,">
 <title>{safe_title}</title><style>{BASE_CSS}{styles}{MOBILE_CSS}{palette_css}</style></head>
 <body class="{safe_layout} layout-{safe_layout} segment-{segment or "geral"}">
