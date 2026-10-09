@@ -422,6 +422,27 @@ Medidos no banco, nos registros de erro e nas execuções automáticas. Naquele 
 | A regra de títulos de rua tratava "Rua Padre João, 50" e "Rua João, 50" como o mesmo endereço. | Igualar só as grafias do mesmo título (Prof/Profª/Professor); título ausente não é presumido. | **Sim.** Substitui a ideia inicial de comparar CEP, que criaria divergências falsas entre fontes com CEP genérico. |
 | Reenviar o formulário entregava um novo link a quem soubesse nome e telefone do negócio. | No reenvio, responder que o pedido já foi recebido, marcar o cadastro como "Pediu novo link" e deixar o operador gerar o link. | **Sim.** |
 
+## Páginas e mecânicas acrescentadas em 8 de outubro de 2026 (noite)
+
+Construídas para o que os números mostravam: nada chegava ao dono do negócio e a conferência era feita no celular. Todas têm teste automático; nenhuma foi usada com um cliente real ainda.
+
+| O que | Como funciona | Estado |
+|---|---|---|
+| "Quero este site" na demonstração | Link na faixa da prévia leva a um formulário curto; o negócio pesquisado vira pedido, com link privado, e o telefone declarado fica como sugestão até ser validado. | **Sim.** |
+| Contador de aberturas da demonstração | Cada visita de quem não é operador nem robô de prévia de link vira um registro, no máximo um a cada 10 minutos por negócio; o painel mostra quantas e quando, e esses negócios sobem na ordem. | **Sim.** Conta visitas, não pessoas. |
+| Folheto com QR | Página para imprimir por negócio com QR para a demonstração. | **Sim.** Usa a biblioteca `segno`. |
+| Cartão de compartilhamento | Título e descrição para o cartão que aparece ao colar o link. | **Parcial.** Sem imagem e sem os dados estruturados para o Google: a regra do projeto de não pôr endereços externos no site gerado foi mantida. |
+| Ligações | Página com as barbearias que têm telefone, botão de ligar, resultado, anotação e data de retorno; retornos de hoje aparecem na visão geral. | **Sim.** Abordar quem não pediu contato é escolha do responsável. |
+| Motivo do descarte e arquivamento em conjunto | Ao arquivar, escolhe-se o motivo; a lista permite marcar várias e arquivar de uma vez. | **Sim.** |
+| Conferência como página | Um cadastro por vez, com as fontes e os dois botões de decisão. | **Sim.** |
+| Bairro e rota | Filtro por bairro na lista e link de rota no Google Maps com até 9 endereços. | **Sim**, para cadastros cujo CEP já deu o bairro. Não há mapa desenhado no painel. |
+| Funil comercial | Pesquisados → conferidos → contatados → abriram a demonstração → pediram o site → aprovaram → pagaram, e arquivados por motivo. | **Sim.** |
+| Página inicial pública | Quem não está logado vê a página pública no endereço principal; o painel responde em `/painel`. | **Sim.** Sem preço e fora dos buscadores, por enquanto. |
+| Validade da oferta | A proposta guarda a data até quando vale (7 dias), mostrada no painel e no link do cliente. | **Sim.** Cupom de desconto não foi feito: mexe no valor cobrado e o pagamento ainda não foi homologado. |
+| Indicação | O cliente validado recebe um link para indicar outra barbearia; o pedido que chega por ele traz o nome de quem indicou. | **Sim** para o rastreio. Desconto por indicação é decisão comercial. |
+| "Aberto agora" no site | — | **Não.** O horário é texto livre e o site gerado não leva scripts. |
+| Edição pelo cliente e pós-venda | — | **Já existia.** O link privado mostra a situação do pedido, o site, o ZIP e o formulário de correção. |
+
 ## Referências externas conferidas nesta atualização
 
 - **WhatsApp:** a [política oficial de mensagens](https://whatsappbusiness.com/policy/) exige permissão para contato, templates aprovados para início de conversa e para mensagens fora da janela de atendimento de 24 horas; também exige um caminho claro de escalonamento. Essa consulta verifica a regra do serviço, não a liberação da conta Nexite.

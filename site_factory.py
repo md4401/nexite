@@ -175,7 +175,7 @@ def render_site(lead: Mapping[str, object], final: bool = False,
         banner = "DEMONSTRAÇÃO · Proposta de site. Publicação sujeita à aprovação do responsável."
     # On a live preview the owner can ask for the site right there; exported and final pages carry no such link.
     claim_html = (f' <a href="{_text(claim_url)}" style="display:inline-block;margin-left:8px;padding:4px 12px;border-radius:999px;'
-                  f'background:#111;color:#fff;font-weight:700;text-decoration:none">Quero este site</a>') if claim_url and not demo and not final else ""
+                  f'background:#fff;color:#111;font-weight:700;text-decoration:none">Quero este site</a>') if claim_url and not demo and not final else ""
     banner_html = f'<aside class="notice">{_text(banner)}{claim_html}</aside>' if banner else ""
 
     segment = _segment(lead.get("segment"))
