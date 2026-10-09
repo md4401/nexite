@@ -296,6 +296,44 @@ class CommerceHttpTests(unittest.TestCase):
         self.assertEqual(post('/api/bulk/archive', {'ids': []})[0], 400)
         self.assertEqual(post('/api/bulk/archive', {'ids': ['../x']})[0], 400)
 
+    def test_visitor_sees_the_public_page_and_the_panel_asks_for_the_password(self):
+        status, _, body = self.request('GET', '/')
+        self.assertEqual(status, 200)
+        self.assertIn('href="/comece"', body.decode())
+        self.assertNotIn('app.js', body.decode())
+        self.assertEqual(self.request('GET', '/painel')[0], 401)
+        for path in ('/', '/painel'):
+            status, _, body = self.request('GET', path, headers=self.admin_header())
+            self.assertEqual(status, 200)
+            self.assertIn('app.js', body.decode())
+        # A wrong password at the front door is still a failed login, not the public page.
+        wrong = {'Authorization': 'Basic ' + base64.b64encode(b'admin:wrong-password').decode()}
+        self.assertEqual(self.request('GET', '/', headers=wrong)[0], 401)
+
+    def test_customer_referral_reaches_the_form_and_names_who_referred(self):
+        import commerce
+        first = server.COMMERCE.intake({'name': 'Barbearia Que Indica', 'person': 'Ana', 'phone': '11 98888-0001', 'address': 'Rua Um, 100',
+                                        'services': 'Corte', 'consent': True, 'no_site': True})
+        with server.connect() as db:
+            referrer = json.loads(db.execute('SELECT data FROM leads').fetchone()[0])
+        code = commerce.referral_code(referrer['id'])
+        page = self.request('GET', '/comece?ref=' + code)[2].decode()
+        self.assertIn(f'name="ref" value="{code}"', page)
+        self.assertIn('name="ref" value=""', self.request('GET', '/comece?ref=%22%3E%3Cscript%3E')[2].decode())
+        form = {'name': 'Barbearia Indicada', 'person': 'Bia', 'phone': '11 98888-0002', 'address': 'Rua Dois, 200', 'services': 'Barba',
+                'consent': True, 'no_site': True}
+        server.COMMERCE.intake({**form, 'ref': code})
+        server.COMMERCE.intake({**form, 'name': 'Barbearia Sem Indicacao', 'phone': '11 98888-0003', 'ref': 'ffffffffffff'})
+        with server.connect() as db:
+            leads = {lead['name']: lead for lead in (json.loads(row[0]) for row in db.execute('SELECT data FROM leads'))}
+        self.assertEqual(leads['Barbearia Indicada']['intake']['referred_by'], {'id': referrer['id'], 'name': 'Barbearia Que Indica'})
+        self.assertIn('Indicado por Barbearia Que Indica.', leads['Barbearia Indicada']['notes'])
+        self.assertNotIn('referred_by', leads['Barbearia Sem Indicacao']['intake'])
+        # The link is offered once the customer's phone is validated.
+        self.assertNotIn('comece?ref=', self.request('GET', first['path'])[2].decode())
+        server.COMMERCE.verify_manually(referrer['id'], 'Telefone conferido por ligação de teste')
+        self.assertIn('comece?ref=' + code, self.request('GET', first['path'])[2].decode())
+
     def test_flyer_carries_a_code_for_the_preview_and_needs_the_operator(self):
         lead = self.ready_lead('Barbearia Do Folheto')
         self.assertEqual(self.request('GET', '/api/flyer/' + lead['id'])[0], 401)

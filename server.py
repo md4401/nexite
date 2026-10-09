@@ -427,13 +427,16 @@ class Handler(BaseHTTPRequestHandler):
         if not self.host_ok():
             return self.reply(403, {'error': 'Acesso disponível apenas pelo endereço local.'})
         path = urlparse(self.path).path
+        # A visitor who is not the operator gets the public page; the panel answers at /painel and asks for the password.
+        if path == '/' and operators() and not self.headers.get('Authorization'):
+            return self.reply(200, commerce.landing_page(), 'text/html; charset=utf-8')
         denied = self.operator_denied(path)
         if denied == 429:
             return self.reply(429, {'error': 'Muitas tentativas. Aguarde um minuto.'})
         if denied:
             return self.reply(401, {'error': 'Entre com o usuário e a senha da operação.'}, headers={'WWW-Authenticate': 'Basic realm="Nexite", charset="UTF-8"'})
         if path == '/comece':
-            return self.reply(200, commerce.intake_page(csrf_token()), 'text/html; charset=utf-8')
+            return self.reply(200, commerce.intake_page(csrf_token(), parse_qs(urlparse(self.path).query).get('ref', [''])[0]), 'text/html; charset=utf-8')
         media = re.fullmatch(r'/(api/visual|public/preview-assets)/([A-Za-z0-9_-]{16,80})/([a-f0-9]{24})', path)
         published_media = re.fullmatch(r'/site/([A-Za-z0-9_-]{16,80})/assets/([a-f0-9]{24})', path)
         if media or published_media:
@@ -608,7 +611,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, buf.getvalue(), 'application/zip')
             except ValueError as e:
                 return self.reply(400, {'error': str(e)})
-        assets = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'), '/commerce.js': ('commerce.js', 'text/javascript; charset=utf-8'), '/research.js': ('research.js', 'text/javascript; charset=utf-8'), '/styles.css': ('styles.css', 'text/css; charset=utf-8'), '/favicon.svg': ('favicon.svg', 'image/svg+xml')}
+        assets = {'/': ('index.html', 'text/html; charset=utf-8'), '/painel': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'), '/commerce.js': ('commerce.js', 'text/javascript; charset=utf-8'), '/research.js': ('research.js', 'text/javascript; charset=utf-8'), '/styles.css': ('styles.css', 'text/css; charset=utf-8'), '/favicon.svg': ('favicon.svg', 'image/svg+xml')}
         if path in assets:
             file, mime = assets[path]
             return self.reply(200, (ROOT / 'web' / file).read_bytes(), mime)
@@ -1059,7 +1062,8 @@ class Handler(BaseHTTPRequestHandler):
             cfg = settings(db)
             if lead.get('proposal'):
                 return listed(lead)
-            lead['proposal'] = {'id': secrets.token_hex(6), 'price': cfg['price'], 'monthly': cfg['monthly'], 'created_at': now(), 'status': 'draft', 'content_version': lead['content_version']}
+            lead['proposal'] = {'id': secrets.token_hex(6), 'price': cfg['price'], 'monthly': cfg['monthly'], 'created_at': now(), 'status': 'draft',
+                                'valid_until': (datetime.now(timezone.utc) + timedelta(days=7)).date().isoformat(), 'content_version': lead['content_version']}
             event(db, lead['id'], f"{lead['name']}: proposta em rascunho (sem cobrança)")
         elif action == 'call':
             if data.get('result') not in CALL_RESULTS:

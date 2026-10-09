@@ -1,6 +1,7 @@
 """Durable commercial workflow. No external action without explicit live gates."""
 from __future__ import annotations
 import hashlib
+import hmac
 import html
 import json
 import os
@@ -240,10 +241,17 @@ class CommerceService:
                 self.event(db, again['id'], 'Formulário reenviado pelo mesmo telefone; o cliente pode precisar de um novo link')
             raise ValueError('Já recebemos este pedido. Use o link privado que você recebeu; se não o encontra mais, a equipe envia um novo para o telefone informado.')
         with self.connect() as db:
+            # A customer's referral link names who sent this business; an unknown code is ignored.
+            ref = str(data.get('ref') or '')
+            referrer = next((old for old in (json.loads(row[0]) for row in db.execute('SELECT data FROM leads'))
+                             if old.get('intake') and hmac.compare_digest(referral_code(old['id']), ref)), None) if ref else None
             lead = self.new_lead(db, {'name': data.get('name'), 'city': 'Osasco', 'segment': 'Barbearias', 'phone': normalized,
-                                      'notes': f"Pedido pelo formulário por {person}" + (f" ({role})." if role else '.')})
+                                      'notes': f"Pedido pelo formulário por {person}" + (f" ({role})." if role else '.')
+                                               + (f" Indicado por {referrer['name']}." if referrer else '')})
             # Customer declarations are recorded as suggestions until phone ownership is validated.
             lead['intake'] = {'person': person, 'role': role, 'at': now(), 'consent_text': CONSENT_TEXT}
+            if referrer:
+                lead['intake']['referred_by'] = {'id': referrer['id'], 'name': referrer['name']}
             lead['website_state'] = 'not_found'
             lead['research_evidence'] = 'Declaração do responsável no formulário; identidade pendente de validação por WhatsApp.'
             lead['facts'] = [{'id': secrets.token_hex(6), 'field': field, 'value': value,
@@ -664,8 +672,18 @@ def page(title, content):
     return '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><link rel="icon" href="data:,"><title>' + html.escape(title) + '</title><style>:root{color-scheme:dark}body{margin:0;background:#000;color:#fff;font:16px/1.6 system-ui}main{max-width:680px;margin:40px auto;padding:24px}h1{line-height:1.15}label{display:block;margin:16px 0}input,textarea,select,button{font:inherit;box-sizing:border-box;padding:12px;border:1px solid #1f5a30;border-radius:8px;width:100%;background:#000;color:#fff}input[type=checkbox]{width:auto;accent-color:#00ff41}button,.button{background:#00ff41;color:#000;font-weight:600;padding:12px 20px;display:inline-block;border-radius:8px}a{color:#00ff41}small{display:block;color:#ffffffa8}.notice{background:#0a0a0a;border:1px solid #16321e;padding:20px;border-radius:12px}iframe{width:100%;height:520px;border:1px solid #1f5a30}</style><main><small>NEXITE · Sites para barbearias de Osasco</small><h1>' + html.escape(title) + '</h1>' + content + '</main></html>'
 
 
-def intake_page(csrf):
-    return page('Veja uma proposta de site para sua barbearia', f'''<p>Cadastre os dados da sua barbearia. A demonstração usa as informações que você confirmar. O envio não gera cobrança.</p><form method="post" action="/public/intake"><input type="hidden" name="csrf" value="{html.escape(csrf)}"><div hidden><label>Seu site<input name="company_url" tabindex="-1" autocomplete="off"></label></div><label>Nome da barbearia<input name="name" required maxlength="160"></label><label>Seu nome<input name="person" required maxlength="160"></label><label>WhatsApp com DDD<input name="phone" type="tel" required maxlength="30"></label><label>Endereço em Osasco<input name="address" required maxlength="500"></label><label>Serviços (um por linha)<textarea name="services" required rows="4" maxlength="2000"></textarea></label><label>Horário de funcionamento (opcional)<input name="hours" maxlength="300" placeholder="Ex.: terça a sábado, 9h às 19h"></label><label>Sua função na barbearia<select name="role"><option value="">Prefiro não informar</option>{''.join(f'<option>{html.escape(role)}</option>' for role in ROLES)}</select></label><label><input type="checkbox" name="no_site" required> Minha barbearia fica em Osasco e ainda não tem site próprio.</label><label><input type="checkbox" name="consent" required> {html.escape(CONSENT_TEXT)}</label><p><small>Os dados serão usados para preparar a demonstração e atender esta solicitação. Pedidos de correção ou exclusão podem ser feitos pelo canal de atendimento da Nexite. A identidade e os dados precisam ser confirmados antes da publicação.</small></p><button>Solicitar minha demonstração</button></form>''')
+def intake_page(csrf, ref=''):
+    ref = ref if re.fullmatch('[a-f0-9]{12}', ref or '') else ''  # only a well-formed code reaches the form
+    return page('Veja uma proposta de site para sua barbearia', f'''<p>Cadastre os dados da sua barbearia. A demonstração usa as informações que você confirmar. O envio não gera cobrança.</p><form method="post" action="/public/intake"><input type="hidden" name="csrf" value="{html.escape(csrf)}"><input type="hidden" name="ref" value="{ref}"><div hidden><label>Seu site<input name="company_url" tabindex="-1" autocomplete="off"></label></div><label>Nome da barbearia<input name="name" required maxlength="160"></label><label>Seu nome<input name="person" required maxlength="160"></label><label>WhatsApp com DDD<input name="phone" type="tel" required maxlength="30"></label><label>Endereço em Osasco<input name="address" required maxlength="500"></label><label>Serviços (um por linha)<textarea name="services" required rows="4" maxlength="2000"></textarea></label><label>Horário de funcionamento (opcional)<input name="hours" maxlength="300" placeholder="Ex.: terça a sábado, 9h às 19h"></label><label>Sua função na barbearia<select name="role"><option value="">Prefiro não informar</option>{''.join(f'<option>{html.escape(role)}</option>' for role in ROLES)}</select></label><label><input type="checkbox" name="no_site" required> Minha barbearia fica em Osasco e ainda não tem site próprio.</label><label><input type="checkbox" name="consent" required> {html.escape(CONSENT_TEXT)}</label><p><small>Os dados serão usados para preparar a demonstração e atender esta solicitação. Pedidos de correção ou exclusão podem ser feitos pelo canal de atendimento da Nexite. A identidade e os dados precisam ser confirmados antes da publicação.</small></p><button>Solicitar minha demonstração</button></form>''')
+
+
+def referral_code(lead_id):
+    """What a customer passes on to another business; it names the customer without exposing any internal number."""
+    return hmac.new(os.environ.get('VITRINE_SESSION_SECRET', '').encode(), ('referral:' + lead_id).encode(), 'sha256').hexdigest()[:12]
+
+
+def landing_page():
+    return page('Um site simples para a sua barbearia', '''<p>A Nexite monta a página da sua barbearia com serviços, endereço, horário e contato. Você vê uma demonstração antes de decidir qualquer coisa.</p><p><a class="button" href="/comece">Quero ver uma demonstração</a></p><h2>Como funciona</h2><ol><li>Você preenche um formulário curto com os dados da barbearia.</li><li>Confirmamos esses dados com você pelo telefone informado.</li><li>Você recebe um link privado com a demonstração do site.</li><li>Só publicamos depois da sua aprovação.</li></ol><h2>Perguntas frequentes</h2><details><summary>Ver a demonstração custa alguma coisa?</summary><p>Não. O envio do formulário e a demonstração não geram cobrança.</p></details><details><summary>Preciso ter domínio ou hospedagem?</summary><p>Não para ver a demonstração. Domínio e hospedagem são combinados na contratação.</p></details><details><summary>Posso corrigir os dados depois?</summary><p>Sim. Pelo seu link privado você pede correções, e nada é publicado sem a sua aprovação.</p></details><details><summary>Minha barbearia já tem site. Posso participar?</summary><p>Por enquanto atendemos barbearias de Osasco que ainda não têm site próprio.</p></details><p><a class="button" href="/comece">Quero ver uma demonstração</a></p><p><small><a href="/painel">Acesso da equipe</a></small></p>''')
 
 
 def claim_page(name, token, csrf):
@@ -695,6 +713,9 @@ def portal_page(service, token):
     elif service.preview_current(lead):
         body += '<p><a target="_blank" rel="noopener" href="/preview/' + esc(lead['preview']['token']) + '">Abrir minha demonstração ↗</a></p>'
         body += f'<p>Implantação: R$ {offer["price"]:.2f}. Manutenção proposta: R$ {offer["monthly"]:.2f}/mês. Cobrança recorrente ainda não ativada.</p>'
+        until = str((lead.get('proposal') or {}).get('valid_until') or '')
+        if re.fullmatch(r'\d{4}-\d{2}-\d{2}', until):
+            body += '<p>Proposta válida até ' + '/'.join(reversed(until.split('-'))) + '.</p>'
         if portal['verified_at'] and not order:
             body += f'<form method="post" action="/public/approve/{esc(token)}"><input type="hidden" name="version" value="{lead["content_version"]}"><input type="hidden" name="price" value="{amount(offer["price"])}"><input type="hidden" name="monthly" value="{Decimal(str(offer["monthly"])):.2f}"><label>Seu nome<input name="person" required maxlength="160"></label><label><input type="checkbox" name="approved" required> Conferi e aprovo os dados e o visual desta versão. Entendo que a implantação tem o valor informado acima e a cobrança será apresentada separadamente.</label><button>Aprovar esta versão</button></form>'
     if order:
@@ -707,4 +728,7 @@ def portal_page(service, token):
     if portal['verified_at']:
         fields = {field: '\n'.join(f['value'] for f in lead['facts'] if f['field'] == field and f.get('verified')) for field in ('address', 'services', 'hours')}
         body += f'<details><summary>Corrigir meus dados</summary><p>Alterações antes do pedido geram uma nova versão para aprovação. Após criar o pedido, a equipe confere a solicitação.</p><form method="post" action="/public/correction/{esc(token)}"><input type="hidden" name="version" value="{lead["content_version"]}"><label>Endereço<input name="address" required maxlength="500" value="{esc(fields["address"], quote=True)}"></label><label>Serviços (um por linha)<textarea name="services" required maxlength="2000">{esc(fields["services"])}</textarea></label><label>Horário informado por você<input name="hours" maxlength="300" value="{esc(fields["hours"], quote=True)}"></label><button>Enviar correção</button></form></details>'
+    if portal['verified_at']:
+        body += ('<details><summary>Indicar outra barbearia</summary><p>Envie este link para quem você quer indicar. O pedido chega para a Nexite com o seu nome.</p><p><code>'
+                 + esc(cfg.get('public_base', '') + '/comece?ref=' + referral_code(lead['id'])) + '</code></p></details>')
     return page(lead['name'], body)
