@@ -38,6 +38,11 @@ ROOT = Path(__file__).resolve().parent
 load_env(ROOT / '.env')
 DB_PATH = Path(os.environ.get('VITRINE_DB', ROOT / 'data' / 'vitrine.sqlite3'))
 LOCK = threading.RLock()
+# Why a business left the list feeds the measure of how often the research was wrong; how a call ended decides who to call again.
+ARCHIVE_REASONS = {'has_site': 'Já tem site', 'closed': 'Fechou ou não existe', 'not_interested': 'Sem interesse',
+                   'duplicate': 'Duplicado', 'out_of_pilot': 'Fora do piloto'}
+CALL_RESULTS = {'no_answer': 'Não atendeu', 'call_back': 'Pediu retorno', 'interested': 'Interessado',
+                'not_interested': 'Sem interesse', 'wrong_number': 'Número errado'}
 FIELDS = {'name': 'Nome', 'address': 'Endereço', 'hours': 'Horário', 'services': 'Serviço', 'phone': 'Telefone',
           'price': 'Preço', 'about': 'Sobre o negócio', 'since': 'Ano de abertura', 'rating': 'Avaliação',
           'whatsapp': 'WhatsApp', 'email': 'E-mail', 'booking': 'Agendamento', 'instagram': 'Instagram', 'facebook': 'Facebook'}
@@ -161,7 +166,11 @@ def summary(lead):
     # ponytail: the facts stay in the list (about 1 KB per business); page the list if it nears 2,000 businesses.
     result = {key: value for key, value in lead.items() if key not in ('research_sources', 'qualification')}
     if isinstance(result.get('discovery'), dict):
+        district = next((str(detail.get('value', '')).split(' (')[0] for detail in result['discovery'].get('details') or []
+                         if isinstance(detail, dict) and detail.get('kind') == 'district'), '')
         result['discovery'] = {'commercial': {'score': (result['discovery'].get('commercial') or {}).get('score', 0)}}
+        if district:
+            result['district'] = district
     return result
 
 
@@ -862,6 +871,22 @@ class Handler(BaseHTTPRequestHandler):
                         make_preview(db, lead)
                     store_lead(db, lead)
             return {'ok': True}
+        if path == '/api/bulk/archive':
+            ids = data.get('ids')
+            if not isinstance(ids, list) or not 0 < len(ids) <= 200 or not all(isinstance(i, str) and re.fullmatch(r'[a-f0-9]+', i) for i in ids):
+                raise ValueError('Selecione de 1 a 200 oportunidades.')
+            reason = data.get('reason') if data.get('reason') in ARCHIVE_REASONS else ''
+            done = 0
+            for lead_id in dict.fromkeys(ids):
+                lead = get_lead(db, lead_id)
+                if not lead['archived']:
+                    lead['archived'] = True
+                    lead['consent']['allowed'] = False
+                    lead['archive_reason'] = reason
+                    store_lead(db, lead)
+                    done += 1
+            event(db, None, f'{done} oportunidades arquivadas em conjunto' + (f' ({ARCHIVE_REASONS[reason].lower()})' if reason else ''))
+            return {'archived': done}
         match = re.fullmatch(r'/api/leads/([a-f0-9]+)/([a-z-]+)', path)
         if not match:
             raise ValueError('Ação não encontrada.')
@@ -1036,8 +1061,19 @@ class Handler(BaseHTTPRequestHandler):
                 return listed(lead)
             lead['proposal'] = {'id': secrets.token_hex(6), 'price': cfg['price'], 'monthly': cfg['monthly'], 'created_at': now(), 'status': 'draft', 'content_version': lead['content_version']}
             event(db, lead['id'], f"{lead['name']}: proposta em rascunho (sem cobrança)")
+        elif action == 'call':
+            if data.get('result') not in CALL_RESULTS:
+                raise ValueError('Escolha o resultado da ligação.')
+            back = str(data.get('follow_up') or '')[:10]
+            if back and not re.fullmatch(r'\d{4}-\d{2}-\d{2}', back):
+                raise ValueError('Data de retorno inválida.')
+            lead['calls'] = (lead.get('calls') or [])[-19:] + [{'at': now(), 'by': self.operator_name(), 'result': data['result'],
+                                                                 'note': ' '.join(str(data.get('note', '')).split())[:300]}]
+            lead['follow_up'] = back or None
+            event(db, lead['id'], f"{lead['name']}: ligação registrada ({CALL_RESULTS[data['result']].lower()})")
         elif action == 'archive':
             lead['archived'] = not lead['archived']
+            lead['archive_reason'] = data.get('reason') if lead['archived'] and data.get('reason') in ARCHIVE_REASONS else ''
             if lead['archived']:
                 lead['consent']['allowed'] = False
             event(db, lead['id'], f"{lead['name']}: " + ('arquivada' if lead['archived'] else 'restaurada'))

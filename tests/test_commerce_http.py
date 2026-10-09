@@ -266,6 +266,36 @@ class CommerceHttpTests(unittest.TestCase):
         self.assertEqual(self.request('POST', '/public/claim/' + lead['preview']['token'], body, headers)[0], 400)
         self.assertEqual(self.request('POST', '/public/claim/' + lead['preview']['token'], urlencode({'person': 'X', 'phone': '11 97777-1234', 'consent': 'on'}), headers)[0], 400)
 
+    def test_calls_archive_reasons_and_bulk_archive_are_recorded(self):
+        headers = {**self.admin_header(), 'Content-Type': 'application/json', 'X-Vitrine-Request': '1'}
+        def post(path, data):
+            status, _, body = self.request('POST', path, json.dumps(data).encode(), headers)
+            return status, json.loads(body)
+        lead = self.add_lead('Barbearia Da Ligacao', '11 98888-3333')
+        with server.connect() as db:
+            stored = server.get_lead(db, lead['id'])
+            stored['discovery'] = {'details': [{'kind': 'district', 'value': 'Centro (Osasco/SP)'}]}
+            server.store_lead(db, stored)
+        status, saved = post(f"/api/leads/{lead['id']}/call", {'revision': stored['revision'], 'result': 'call_back', 'follow_up': '2026-10-12', 'note': '  ligar   à tarde '})
+        self.assertEqual(status, 200)
+        self.assertEqual((saved['calls'][0]['result'], saved['calls'][0]['note'], saved['calls'][0]['by'], saved['follow_up']), ('call_back', 'ligar à tarde', 'admin', '2026-10-12'))
+        self.assertEqual(post(f"/api/leads/{lead['id']}/call", {'revision': saved['revision'], 'result': 'talked'})[0], 400)
+        self.assertEqual(post(f"/api/leads/{lead['id']}/call", {'revision': saved['revision'], 'result': 'no_answer', 'follow_up': 'amanhã'})[0], 400)
+        listed = json.loads(self.request('GET', '/api/state', headers=self.admin_header())[2])['leads'][0]
+        self.assertEqual((listed['district'], listed['follow_up'], len(listed['calls'])), ('Centro', '2026-10-12', 1))
+        # Archiving keeps why; restoring forgets it.
+        status, saved = post(f"/api/leads/{lead['id']}/archive", {'revision': saved['revision'], 'reason': 'has_site'})
+        self.assertEqual((saved['archived'], saved['archive_reason']), (True, 'has_site'))
+        status, saved = post(f"/api/leads/{lead['id']}/archive", {'revision': saved['revision']})
+        self.assertEqual((saved['archived'], saved['archive_reason']), (False, ''))
+        other = self.add_lead('Pet Shop Em Lote', '')
+        status, done = post('/api/bulk/archive', {'ids': [lead['id'], other['id'], other['id']], 'reason': 'out_of_pilot'})
+        self.assertEqual((status, done), (200, {'archived': 2}))
+        with server.connect() as db:
+            self.assertEqual({server.get_lead(db, i)['archive_reason'] for i in (lead['id'], other['id'])}, {'out_of_pilot'})
+        self.assertEqual(post('/api/bulk/archive', {'ids': []})[0], 400)
+        self.assertEqual(post('/api/bulk/archive', {'ids': ['../x']})[0], 400)
+
     def test_flyer_carries_a_code_for_the_preview_and_needs_the_operator(self):
         lead = self.ready_lead('Barbearia Do Folheto')
         self.assertEqual(self.request('GET', '/api/flyer/' + lead['id'])[0], 401)

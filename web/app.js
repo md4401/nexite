@@ -15,8 +15,13 @@ const icons = {
   shield:'<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6zM8 12l3 3 5-6"/>',
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.arrow}</svg>`;
-icons.discover=icons.search;
-const labels = {overview:'Visão geral',discover:'Buscar negócios',leads:'Oportunidades',previews:'Sites',sales:'Propostas',settings:'Configurações'};
+icons.discover=icons.search; icons.review=icons.check;
+icons.calls='<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>';
+const labels = {overview:'Visão geral',discover:'Buscar negócios',leads:'Oportunidades',previews:'Sites',sales:'Propostas',calls:'Ligações',review:'Conferência',settings:'Configurações'};
+const archiveReasons = {has_site:'Já tem site',closed:'Fechou ou não existe',not_interested:'Sem interesse',duplicate:'Duplicado',out_of_pilot:'Fora do piloto'};
+const callResults = {no_answer:'Não atendeu',call_back:'Pediu retorno',interested:'Interessado',not_interested:'Sem interesse',wrong_number:'Número errado'};
+const selected = new Set(), reviewLoaded = new Set();
+let district = '';
 const stages = {research:'Em pesquisa',ready:'Pronta para prévia',preview:'Prévia gerada',proposal:'Proposta em rascunho',archived:'Arquivada'};
 const fieldNames = {name:'Nome',address:'Endereço',services:'Serviço',hours:'Horário',phone:'Telefone',price:'Preço',about:'Sobre o negócio',since:'Ano de abertura',rating:'Avaliação',whatsapp:'WhatsApp',email:'E-mail',booking:'Agendamento',instagram:'Instagram',facebook:'Facebook'};
 let state, current = 'overview', filter = 'all', query = '', toastTimer, stale = false;
@@ -56,13 +61,58 @@ function newButton() {return `<button class="button primary" data-action="new">$
 function render() {
   if (!state) return;
   current = location.hash.slice(1) in labels ? location.hash.slice(1) : 'overview';
-  $('#navigation').innerHTML = Object.entries(labels).filter(([key])=>key!=='settings').map(([key,label]) => `<a href="#${key}" class="top-nav-link ${current === key ? 'active' : ''}" ${current === key ? 'aria-current="page"' : ''}>${icon(key)}<span>${label}</span>${key === 'leads' ? `<b>${active().length}</b>` : ''}</a>`).join('');
+  $('#navigation').innerHTML = Object.entries(labels).filter(([key])=>key!=='settings'&&key!=='review').map(([key,label]) => `<a href="#${key}" class="top-nav-link ${current === key ? 'active' : ''}" ${current === key ? 'aria-current="page"' : ''}>${icon(key)}<span>${label}</span>${key === 'leads' ? `<b>${active().length}</b>` : ''}</a>`).join('');
   document.body.dataset.page = current;
   $('.operator-avatar').setAttribute('aria-current',current==='settings'?'page':'false');
-  $('#content').innerHTML = ({overview:overview,discover:discoveryPage,leads:leadsPage,previews:previewsPage,sales:salesPage,settings:settingsPage}[current])();
+  $('#content').innerHTML = ({overview:overview,discover:discoveryPage,leads:leadsPage,previews:previewsPage,sales:salesPage,calls:callsPage,review:reviewPage,settings:settingsPage}[current])();
 }
 // What can be worked on now comes first: form requests, then the review queue, then the rest of the pilot segment.
 function priority(l) { return (l.intake && !l.contact_allowed ? 8 : 0) + (l.preview_opens ? 4 : 0) + (l.awaiting_review ? 2 : 0) + (l.in_pilot ? 1 : 0); }
+function today() { return new Date().toLocaleDateString('sv'); }
+function phoneOf(l) { return l.phone || l.facts.find(f=>f.field==='phone')?.value || ''; }
+function addressOf(l) { return l.facts.find(f=>f.field==='address')?.value || ''; }
+// Asks why a business is leaving the list; an empty answer archives without a reason and Cancel gives up.
+function askReason() {
+  const keys = Object.keys(archiveReasons);
+  const answer = prompt('Motivo (digite o número ou deixe em branco):\n' + keys.map((key,i)=>`${i+1} · ${archiveReasons[key]}`).join('\n'));
+  return answer === null ? null : keys[Number(answer.trim())-1] || '';
+}
+// Who to call: real businesses of the pilot with a phone, not yet authorized, whose last call did not close the matter.
+function callList() {
+  const closed = ['not_interested','wrong_number'], day = today();
+  const turn = l => !l.follow_up ? 1 : l.follow_up <= day ? 0 : 2;
+  return active().filter(l=>!l.demo&&l.in_pilot&&phoneOf(l)&&!l.contact_allowed&&!closed.includes(l.calls?.at(-1)?.result))
+    .sort((a,b)=>turn(a)-turn(b)||priority(b)-priority(a)||(b.discovery?.commercial?.score||0)-(a.discovery?.commercial?.score||0));
+}
+function callsPage() {
+  const list = callList(), day = today(), due = list.filter(l=>l.follow_up&&l.follow_up<=day).length;
+  const digits = l => phoneOf(l).replace(/\D/g,''), dial = l => 'tel:+' + (digits(l).startsWith('55') ? digits(l) : '55' + digits(l));
+  return `${heading('','Ligações',`${list.length} para ligar${due?` · ${due} retornos para hoje`:''}`)}
+  <details class="panel quiet-details"><summary>Roteiro sugerido</summary><div class="disclosure-body"><p>“Oi, aqui é [seu nome], da Nexite. A gente faz sites simples para barbearias de Osasco e preparou uma demonstração para a [nome da barbearia]. Posso te mandar o link para você ver? Olhar não tem custo.”</p><p class="field-help">Ligação é contato feito por você. Registre o resultado; quem disser que não tem interesse sai desta lista. Mensagens automáticas continuam valendo só para quem autorizou.</p></div></details>
+  <section class="panel">${list.length?list.map(l=>{const last=l.calls?.at(-1);return `<div class="call-row"><div><button class="text-button" data-action="detail" data-id="${l.id}"><strong>${esc(l.name)}</strong></button><small> ${esc(l.district||l.city)}${l.preview_opens?` · ${esc(opened(l))}`:''}</small><p class="field-help">${last?`Última ligação: ${esc(callResults[last.result])} em ${date(last.at)}${last.note?` — ${esc(last.note)}`:''}`:'Ainda sem ligação.'}${l.follow_up?` <strong>Retorno em ${esc(l.follow_up.split('-').reverse().join('/'))}.</strong>`:''}</p></div><a class="button primary" href="${esc(dial(l))}">Ligar ${esc(phoneOf(l))}</a><form data-form="call" data-id="${l.id}"><select name="result" required aria-label="Resultado da ligação"><option value="">Resultado…</option>${Object.entries(callResults).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select><input name="follow_up" type="date" min="${day}" aria-label="Data de retorno"><input name="note" maxlength="300" placeholder="Anotação (opcional)" aria-label="Anotação"><button class="button" type="submit">Registrar</button><p class="form-error" role="alert"></p></form></div>`;}).join(''):'<div class="empty"><h2>Ninguém para ligar agora.</h2><p>Entram aqui as barbearias com telefone que ainda não autorizaram contato.</p></div>'}</section>`;
+}
+// One business at a time, with the single decision the research cannot make for you.
+function reviewPage() {
+  const queue = reviewQueue(), l = queue[0];
+  if (!l) return `${heading('','Conferência','Fila vazia.')}<section class="panel empty"><h2>Nada aguardando conferência.</h2><p>A pesquisa agendada volta a rodar sozinha e novos negócios aparecem aqui.</p><a class="button primary" href="#leads">Ver oportunidades</a></section>`;
+  if (!reviewLoaded.has(l.id)) { reviewLoaded.add(l.id); loadLead(l.id).then(()=>{ if (current==='review') render(); }).catch(()=>{}); }
+  const sources = (l.research_sources||[]).map(s=>[safeResearchURL(s.url),s.title||s.url]).filter(([url])=>url).slice(0,6);
+  const search = `https://www.google.com/search?q=${encodeURIComponent(`${l.name} ${l.city} site oficial`)}`;
+  return `${heading('','Conferência',`${queue.length} na fila · confira se o negócio tem site próprio`)}
+  <section class="panel review-card"><div><h2>${esc(l.name)}</h2><p class="field-help">${esc(l.segment)} · ${esc(l.district||l.city)}</p></div>
+  ${addressOf(l)?`<p><strong>Endereço</strong><br>${esc(addressOf(l))}</p>`:''}${phoneOf(l)?`<p><strong>Telefone</strong><br>${esc(phoneOf(l))}</p>`:''}
+  <p><strong>Onde a pesquisa encontrou</strong><br>${sources.length?sources.map(([url,title])=>`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(String(title).slice(0,70))} ↗</a>`).join('<br>'):'Nenhuma página guardada.'}</p>
+  <a class="text-button" href="${esc(search)}" target="_blank" rel="noopener noreferrer">Pesquisar o nome na web ↗</a>
+  <div class="button-row"><button class="button primary" data-action="site-check" data-state="not_found" data-id="${l.id}">Não tem site</button><button class="button" data-action="site-check" data-state="exists" data-id="${l.id}">Tem site</button></div>
+  <div class="button-row"><button class="text-button" data-action="detail" data-id="${l.id}">Abrir cadastro completo</button><button class="text-button" data-action="archive" data-id="${l.id}">Arquivar</button></div></section>`;
+}
+function salesFunnel() {
+  const real = state.leads.filter(l=>!l.demo), count = test => real.filter(test).length;
+  const paid = (state.commerce?.orders||[]).filter(order=>['paid','published'].includes(order.status)).length;
+  const steps = [['pesquisados',count(l=>l.discovery)],['conferidos',count(l=>l.website_state!=='unknown')],['contatados',count(l=>l.calls?.length)],['abriram a demonstração',count(l=>l.preview_opens)],['pediram o site',count(l=>l.intake)],['aprovaram',count(l=>l.approval)],['pagaram',paid]];
+  const left = Object.entries(archiveReasons).map(([key,label])=>[label,count(l=>l.archived&&l.archive_reason===key)]).filter(([,n])=>n);
+  return `<section class="panel"><div class="panel-title"><h2>Funil comercial</h2></div><div class="disclosure-body"><p>${steps.map(([label,n])=>`<strong>${n}</strong> ${label}`).join(' → ')}</p>${left.length?`<p class="field-help">Arquivados por motivo: ${left.map(([label,n])=>`${n} ${label.toLowerCase()}`).join(' · ')}.</p>`:''}</div></section>`;
+}
 function overview() {
   const leads=[...active()].sort((a,b)=>priority(b)-priority(a));
   const next=leads.find(l=>!l.demo&&l.stage==='research')||leads.find(l=>!l.demo)||leads[0];
@@ -79,7 +129,7 @@ function overview() {
       ${leads.length?compactRows(leads.slice(0,5)):`<div class="empty-compact"><h3>Comece encontrando um negócio.</h3><p>Pesquise na sua região ou cadastre um comércio que você já conhece.</p><button class="button" data-action="new">Cadastro manual</button></div>`}
     </section>
     <section class="panel next-step"><span class="section-label">PRÓXIMO PASSO</span>
-      ${next?`<h2>${action}</h2><p>Confira os dados de <strong>${esc(next.name)}</strong>${next.demo?' — exemplo fictício':''} para avançar.</p><span class="tag ${next.stage}">${esc(stages[next.stage])}</span>${pending?`<p class="field-help">${pending} informações aguardando conferência.</p>`:''}${reviewQueue().length?`<p class="field-help">${reviewQueue().length} na fila de conferência de presença digital.</p>`:''}<button class="button" data-action="detail" data-id="${next.id}">Abrir oportunidade ${icon('arrow')}</button>`:`<h2>Encontre seu primeiro comércio</h2><p>A busca reúne negócios e informações para você conferir.</p><a class="text-button" href="#discover">Iniciar pesquisa →</a><details class="example-help"><summary>Conhecer com exemplos</summary><p class="field-help">Cadastros fictícios para explorar o fluxo.</p><button class="button" data-action="demo">Carregar exemplos fictícios</button></details>`}
+      ${next?`<h2>${action}</h2><p>Confira os dados de <strong>${esc(next.name)}</strong>${next.demo?' — exemplo fictício':''} para avançar.</p><span class="tag ${next.stage}">${esc(stages[next.stage])}</span>${pending?`<p class="field-help">${pending} informações aguardando conferência.</p>`:''}${reviewQueue().length?`<p class="field-help"><a href="#review">${reviewQueue().length} na fila de conferência de presença digital</a>.</p>`:''}${callList().filter(l=>l.follow_up&&l.follow_up<=today()).length?`<p class="field-help"><a href="#calls">${callList().filter(l=>l.follow_up&&l.follow_up<=today()).length} retornos de ligação para hoje</a>.</p>`:''}<button class="button" data-action="detail" data-id="${next.id}">Abrir oportunidade ${icon('arrow')}</button>`:`<h2>Encontre seu primeiro comércio</h2><p>A busca reúne negócios e informações para você conferir.</p><a class="text-button" href="#discover">Iniciar pesquisa →</a><details class="example-help"><summary>Conhecer com exemplos</summary><p class="field-help">Cadastros fictícios para explorar o fluxo.</p><button class="button" data-action="demo">Carregar exemplos fictícios</button></details>`}
     </section>
   </div>`;
 }
@@ -88,14 +138,18 @@ function compactRows(leads) {
 }
 function leadsPage() {
   let leads = state.leads.filter(l=>filter==='archived'?l.archived:!l.archived && (filter==='all'||l.stage===filter));
+  const districts = [...new Set(leads.map(l=>l.district).filter(Boolean))].sort();
+  if (district && !districts.includes(district)) district = '';
+  if (district) leads = leads.filter(l=>l.district===district);
+  const stops = district ? leads.map(addressOf).filter(Boolean).slice(0,9) : [];
   leads = leads.filter(l=>`${l.name} ${l.city} ${l.segment}`.toLowerCase().includes(query.toLowerCase()));
   // Form requests first, then the strongest public signals: that is who to look at next.
   const rank = l => (l.intake && !l.contact_allowed ? 1000 : 0) + (l.in_pilot ? 200 : 0) + (l.discovery?.commercial?.score || 0);
   leads = [...leads].sort((a,b)=>rank(b)-rank(a));
-  return `${heading('','Oportunidades','Pesquise, confira os dados e acompanhe cada comércio.',`${reviewQueue().length?`<button class="button" data-action="detail" data-id="${reviewQueue()[0].id}">Conferir fila (${reviewQueue().length})</button>`:''}<button class="button" data-action="import">${icon('upload')} Importar CSV</button><button class="button primary" data-action="search-new">${icon('search')} Buscar negócios</button>${newButton()}`)}
+  return `${heading('','Oportunidades','Pesquise, confira os dados e acompanhe cada comércio.',`${reviewQueue().length?`<a class="button" href="#review">Conferir fila (${reviewQueue().length})</a>`:''}<button class="button" data-action="import">${icon('upload')} Importar CSV</button><button class="button primary" data-action="search-new">${icon('search')} Buscar negócios</button>${newButton()}`)}
 
-  <section class="panel"><div class="list-tools"><div class="filter-tabs">${[['all','Todas'],['research','Pesquisa'],['ready','Prontas'],['preview','Prévias'],['proposal','Propostas'],['archived','Arquivadas']].map(([v,t])=>`<button data-action="filter" data-stage="${v}" class="${filter===v?'selected':''}">${t}</button>`).join('')}</div><label class="search-box">${icon('search')}<input id="search" placeholder="Buscar comércio" aria-label="Buscar comércio" value="${esc(query)}"></label></div>
-  ${leads.length ? `<div class="table-wrap"><table><thead><tr><th>Comércio</th><th>Etapa</th><th>Contato</th><th>Fontes</th><th><span class="sr-only">Abrir</span></th></tr></thead><tbody>${leads.map(l=>`<tr><td><button class="business-cell" data-action="detail" data-id="${l.id}"><span class="avatar">${esc(l.name.slice(0,2).toUpperCase())}</span><span><strong>${esc(l.name)}</strong><small>${esc(l.city)} · ${esc(l.segment)}</small></span></button></td><td><div class="tag-group">${tag(l)}</div></td><td>${contactTag(l)}</td><td>${l.facts.filter(f=>f.verified).length} confirmadas${l.blockers?.length&&!l.archived?`<small> · ${l.blockers.length===1?'1 pendência':l.blockers.length+' pendências'} para a prévia</small>`:''}${l.discovery?.commercial?.score?`<small> · sinais ${l.discovery.commercial.score}</small>`:''}${l.preview_opens?`<small> · <strong>${esc(opened(l))}</strong></small>`:''}</td><td><button class="icon-button" aria-label="Abrir ${esc(l.name)}" data-action="detail" data-id="${l.id}">${icon('arrow')}</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty"><span class="empty-orbit">${icon('leads')}</span><h2>${query || filter!=='all'?'Nenhuma oportunidade nesse filtro.':'Uma boa venda começa com um bom cadastro.'}</h2><p>${query || filter!=='all'?'Tente outra busca ou abra todas as oportunidades.':'Registre seu primeiro comércio ou importe um arquivo CSV.'}</p><div class="button-row">${newButton()}<button class="button" data-action="demo">Explorar exemplos fictícios</button></div></div>`}</section>`;
+  <section class="panel"><div class="list-tools"><div class="filter-tabs">${[['all','Todas'],['research','Pesquisa'],['ready','Prontas'],['preview','Prévias'],['proposal','Propostas'],['archived','Arquivadas']].map(([v,t])=>`<button data-action="filter" data-stage="${v}" class="${filter===v?'selected':''}">${t}</button>`).join('')}</div>${districts.length?`<select id="district" aria-label="Filtrar por bairro"><option value="">Todos os bairros</option>${districts.map(name=>`<option ${name===district?'selected':''}>${esc(name)}</option>`).join('')}</select>`:''}${stops.length>1?`<a class="text-button" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/dir/${stops.map(encodeURIComponent).join('/')}">Rota no Google Maps (${stops.length}) ↗</a>`:''}<button class="text-button" data-action="bulk-archive" id="bulk-archive" ${selected.size?'':'disabled'}>Arquivar selecionadas (${selected.size})</button><label class="search-box">${icon('search')}<input id="search" placeholder="Buscar comércio" aria-label="Buscar comércio" value="${esc(query)}"></label></div>
+  ${leads.length ? `<div class="table-wrap"><table><thead><tr><th>Comércio</th><th>Etapa</th><th>Contato</th><th>Fontes</th><th><span class="sr-only">Abrir</span></th></tr></thead><tbody>${leads.map(l=>`<tr><td><button class="business-cell" data-action="detail" data-id="${l.id}"><span class="avatar">${esc(l.name.slice(0,2).toUpperCase())}</span><span><strong>${esc(l.name)}</strong><small>${esc(l.city)} · ${esc(l.segment)}</small></span></button></td><td><div class="tag-group">${tag(l)}</div></td><td>${contactTag(l)}</td><td>${l.facts.filter(f=>f.verified).length} confirmadas${l.blockers?.length&&!l.archived?`<small> · ${l.blockers.length===1?'1 pendência':l.blockers.length+' pendências'} para a prévia</small>`:''}${l.discovery?.commercial?.score?`<small> · sinais ${l.discovery.commercial.score}</small>`:''}${l.preview_opens?`<small> · <strong>${esc(opened(l))}</strong></small>`:''}</td><td>${l.archived?'':`<input type="checkbox" data-select="${l.id}" ${selected.has(l.id)?'checked':''} aria-label="Selecionar ${esc(l.name)}">`}<button class="icon-button" aria-label="Abrir ${esc(l.name)}" data-action="detail" data-id="${l.id}">${icon('arrow')}</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty"><span class="empty-orbit">${icon('leads')}</span><h2>${query || filter!=='all'?'Nenhuma oportunidade nesse filtro.':'Uma boa venda começa com um bom cadastro.'}</h2><p>${query || filter!=='all'?'Tente outra busca ou abra todas as oportunidades.':'Registre seu primeiro comércio ou importe um arquivo CSV.'}</p><div class="button-row">${newButton()}<button class="button" data-action="demo">Explorar exemplos fictícios</button></div></div>`}</section>`;
 }
 function previewsPage() {
   const leads = active().filter(l=>l.ready || l.preview);
@@ -106,7 +160,7 @@ function previewsPage() {
 function salesPage() {
   const leads = active().filter(l=>l.proposal);
   return `${heading('','Propostas','Acompanhe propostas, pedidos e a rotina automática.')}
-  <div class="offer-summary"><div><span>Implantação sugerida</span><strong>${money(state.settings.price)}</strong></div><div><span>Manutenção sugerida</span><strong>${money(state.settings.monthly)}<small>/mês</small></strong></div><p>Valores iniciais de exemplo.<br>Defina sua oferta nas configurações.</p><a class="button" href="#settings">Editar oferta</a></div>
+  ${salesFunnel()}<div class="offer-summary"><div><span>Implantação sugerida</span><strong>${money(state.settings.price)}</strong></div><div><span>Manutenção sugerida</span><strong>${money(state.settings.monthly)}<small>/mês</small></strong></div><p>Valores iniciais de exemplo.<br>Defina sua oferta nas configurações.</p><a class="button" href="#settings">Editar oferta</a></div>
   <div class="notice">${icon('shield')}Mensagens e cobranças reais exigem operação ao vivo, credenciais e autorização do cliente. Propostas em rascunho não geram cobrança.</div>
   <section class="panel">${leads.length?`<div class="table-wrap"><table><thead><tr><th>Comércio</th><th>Implantação</th><th>Mensalidade</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${leads.map(l=>`<tr><td><strong>${esc(l.name)}</strong><small class="table-small">${date(l.proposal.created_at)}</small></td><td>${money(l.proposal.price)}</td><td>${money(l.proposal.monthly)}</td><td><span class="tag proposal">Rascunho · sem cobrança</span></td><td><button class="text-button" data-action="detail" data-id="${l.id}">Abrir detalhes ↗</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty"><span class="empty-orbit">${icon('sales')}</span><h2>Sua primeira proposta vai aparecer aqui.</h2><p>Prepare uma prévia, registre a autorização de contato e crie uma proposta nos detalhes do comércio.</p><a class="button primary" href="#leads">Ver oportunidades ${icon('arrow')}</a></div>`}</section>`;
 }
@@ -209,6 +263,11 @@ document.addEventListener('click', async event => {
     button.disabled = true;
     if (action==='copy') {await navigator.clipboard.writeText($('#message-draft').value); notify('Texto copiado. Nenhuma mensagem enviada.'); button.disabled=false; return;}
     if (action==='demo') {await api('/api/demo',{}); await refresh(); notify('Exemplos fictícios carregados. Nenhum contato será feito.'); return;}
+    if (action==='bulk-archive') {
+      const reason=askReason(); if(reason===null){button.disabled=false;return;}
+      const done=await api('/api/bulk/archive',{ids:[...selected],reason}); selected.clear(); await refresh();
+      notify(`${done.archived} oportunidades arquivadas.`); return;
+    }
     const l = leadById(id);
     const payload = {revision:l.revision};
     let saved;
@@ -223,7 +282,7 @@ document.addEventListener('click', async event => {
     if (action==='rename') {const name=prompt('Nome correto do comércio',l.name); if(!name||name===l.name){button.disabled=false;return;} saved = await api(`/api/leads/${id}/rename`,{...payload,name});}
     if (action==='confirm-menu') saved = await api(`/api/leads/${id}/confirm-menu`,payload);
     if (action==='remove-fact') saved = await api(`/api/leads/${id}/remove-fact`,{...payload,fact_id:button.dataset.fact});
-    if (action==='archive') saved = await api(`/api/leads/${id}/archive`,payload);
+    if (action==='archive') {const reason=l.archived?'':askReason(); if(reason===null){button.disabled=false;return;} saved = await api(`/api/leads/${id}/archive`,{...payload,reason});}
     if (action==='proposal') saved = await api(`/api/leads/${id}/proposal`,payload);
     if (action==='message') {
       const result = await api(`/api/leads/${id}/message`,payload);
@@ -267,9 +326,16 @@ document.addEventListener('submit',async event=>{
       result=await api('/api/import',{csv:await file.text()}); await refresh();
       openModal('Importação concluída',`<div class="import-result"><strong>${result.added}</strong><p>oportunidades cadastradas</p></div>${result.rejected.length?`<h3>Linhas não importadas</h3><ul class="blockers">${result.rejected.map(r=>`<li>Linha ${r.line}: ${esc(r.reason)}</li>`).join('')}</ul>`:'<p class="success-line">✓ Todas as linhas foram processadas.</p>'}<button class="button primary" data-action="close">Concluir</button>`);
     } else if(kind==='new') {result=await api('/api/leads',payload); await refresh(); await loadLead(result.id); detail(result.id); notify('Oportunidade cadastrada.');}
-    else {payload.revision=leadById(id).revision; if(kind==='fact')payload.verified=fd.has('verified'); if(kind==='consent')payload.allowed=fd.has('allowed'); const saved=await api(`/api/leads/${id}/${kind}`,payload); if(saved?.id&&(kind==='fact'||kind==='edit'))applyLead(saved); else await refresh(); detail(id); notify('Registro salvo.');}
+    else {payload.revision=leadById(id).revision; if(kind==='fact')payload.verified=fd.has('verified'); if(kind==='consent')payload.allowed=fd.has('allowed'); const saved=await api(`/api/leads/${id}/${kind}`,payload); if(saved?.id&&(kind==='fact'||kind==='edit'||kind==='call'))applyLead(saved); else await refresh(); if(kind!=='call')detail(id); notify('Registro salvo.');}
   } catch(error) {errorBox.textContent=error.message;}
   finally {button.disabled=false;}
+});
+document.addEventListener('change', event=>{
+  if (event.target.id==='district') {district=event.target.value; render();}
+  if (event.target.dataset.select) {
+    event.target.checked ? selected.add(event.target.dataset.select) : selected.delete(event.target.dataset.select);
+    const bar=$('#bulk-archive'); bar.disabled=!selected.size; bar.textContent=`Arquivar selecionadas (${selected.size})`;
+  }
 });
 document.addEventListener('input', event=>{
   if(event.target.id==='search') {const position=event.target.selectionStart; query=event.target.value; render(); $('#search').focus(); $('#search').setSelectionRange(position,position);}
