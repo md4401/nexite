@@ -1,6 +1,6 @@
 {
  "source": "Receita Federal \u2014 Dados Abertos CNPJ",
- "month": "2026-09",
+ "month": "2026-10",
  "city": "OSASCO",
  "uf": "SP",
  "segment": "barbearias",
@@ -8,6 +8,6 @@
   "9602"
  ],
  "trade_name_pattern": "BARBEAR|BARBER|BARBEIR",
- "rows": 34,
- "generated_at": "2026-10-08T08:33:31.644151+00:00"
+ "rows": 35,
+ "generated_at": "2026-10-20T12:35:15.504779+00:00"
 }
